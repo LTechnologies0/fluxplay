@@ -50,18 +50,6 @@ impl JobProgress {
         )
     }
 
-    /// French short label, e.g. `ingest 40%` or `ingest 12/30`.
-    pub fn label_fr(&self, name: &str) -> Option<String> {
-        let (done, total) = self.snapshot();
-        if total == 0 {
-            return None;
-        }
-        if done >= total {
-            return Some(format!("{name} ok"));
-        }
-        let pct = ((done.saturating_mul(100)) / total).min(99);
-        Some(format!("{name} {pct}%"))
-    }
 }
 
 /// Process-wide job meters (UI reads snapshots; workers bump atomics).
@@ -91,31 +79,6 @@ impl JobMeters {
         self.browse_gen.load(Ordering::Relaxed)
     }
 
-    /// Compact FR suffix for the status bar (` · ingest 40% · images 3/24`).
-    pub fn status_suffix_fr(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(s) = self.ingest.label_fr("ingest") {
-            let (d, t) = self.ingest.snapshot();
-            if d < t {
-                parts.push(s);
-            }
-        }
-        if let Some(s) = self.browse_index.label_fr("index") {
-            let (d, t) = self.browse_index.snapshot();
-            if d < t {
-                parts.push(s);
-            }
-        }
-        let (img_d, img_t) = self.images.snapshot();
-        if img_t > 0 && img_d < img_t {
-            parts.push(format!("images {img_d}/{img_t}"));
-        }
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", parts.join(" · "))
-        }
-    }
 }
 
 /// Run CPU-bound work on Tokio's blocking pool.
