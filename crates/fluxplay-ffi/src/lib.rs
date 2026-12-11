@@ -5,7 +5,8 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use fluxplay_core::m3u;
 use fluxplay_core::models::PlaylistBundle;
@@ -15,20 +16,26 @@ use tracing::{debug, error, info, warn};
 
 static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
 static BUNDLE_JSON: Mutex<Option<CString>> = Mutex::new(None);
+static CHANNEL_COUNT: AtomicI32 = AtomicI32::new(0);
+
+/// FFI entry points must never panic across the C boundary (release builds
+/// use `panic = "abort"`): recover the guard from a poisoned lock instead
+/// of unwrapping it — the payload is still a valid `Option<CString>`.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn set_err(msg: impl Into<String>) {
     let s = msg.into();
     warn!(%s, "ffi set_err");
     let c = CString::new(s).unwrap_or_else(|_| CString::new("error").unwrap());
-    *LAST_ERROR.lock().unwrap() = Some(c);
+    *lock(&LAST_ERROR) = Some(c);
 }
 
 /// Returns last error message (borrowed; valid until next call), or null.
 #[no_mangle]
 pub extern "C" fn fluxplay_last_error() -> *const c_char {
-    LAST_ERROR
-        .lock()
-        .unwrap()
+    lock(&LAST_ERROR)
         .as_ref()
         .map(|s| s.as_ptr())
         .unwrap_or(std::ptr::null())
@@ -102,10 +109,12 @@ pub unsafe extern "C" fn fluxplay_parse_m3u(body: *const c_char) -> i32 {
 }
 
 fn store_bundle(bundle: PlaylistBundle) -> i32 {
+    let channel_count = bundle.channels.len() as i32;
     match serde_json::to_string(&bundle) {
         Ok(json) => match CString::new(json) {
             Ok(c) => {
-                *BUNDLE_JSON.lock().unwrap() = Some(c);
+                *lock(&BUNDLE_JSON) = Some(c);
+                CHANNEL_COUNT.store(channel_count, Ordering::Relaxed);
                 0
             }
             Err(e) => {
@@ -123,27 +132,17 @@ fn store_bundle(bundle: PlaylistBundle) -> i32 {
 /// Pointer to last parsed playlist JSON (NUL-terminated). Valid until next parse.
 #[no_mangle]
 pub extern "C" fn fluxplay_playlist_json() -> *const c_char {
-    BUNDLE_JSON
-        .lock()
-        .unwrap()
+    lock(&BUNDLE_JSON)
         .as_ref()
         .map(|s| s.as_ptr())
         .unwrap_or(std::ptr::null())
 }
 
-/// Channel count of last parsed playlist.
+/// Channel count of last parsed playlist. Counted once in `store_bundle` —
+/// re-parsing the whole bundle JSON here just to count channels was wasteful.
 #[no_mangle]
 pub extern "C" fn fluxplay_channel_count() -> i32 {
-    let guard = BUNDLE_JSON.lock().unwrap();
-    let Some(raw) = guard.as_ref() else {
-        return 0;
-    };
-    let Ok(s) = raw.to_str() else {
-        return 0;
-    };
-    let n = serde_json::from_str::<PlaylistBundle>(s)
-        .map(|b| b.channels.len() as i32)
-        .unwrap_or(0);
+    let n = CHANNEL_COUNT.load(Ordering::Relaxed);
     debug!(channels = n, "fluxplay_channel_count");
     n
 }

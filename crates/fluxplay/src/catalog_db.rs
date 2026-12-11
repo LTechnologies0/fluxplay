@@ -681,9 +681,16 @@ impl CatalogDb {
         Ok(())
     }
 
-    /// Ids only: the browse index maps them to rows already in RAM, so full
-    /// payloads (plot, cast, …) are never deserialized for a search.
-    pub fn search_vod_ids(&self, query: &str, category_id: Option<&str>, limit: usize) -> Vec<String> {
+    /// `(source_id, id)` pairs only: the browse index maps them to rows
+    /// already in RAM, so full payloads (plot, cast, …) are never
+    /// deserialized for a search. The source is part of the identity —
+    /// content ids collide across panels (same numeric id, other titles).
+    pub fn search_vod_ids(
+        &self,
+        query: &str,
+        category_id: Option<&str>,
+        limit: usize,
+    ) -> Vec<(Uuid, String)> {
         let ids = self.search_fts_or_like("vod", query, category_id, limit);
         trace!(%query, n = ids.len(), "search_vod");
         ids
@@ -694,10 +701,20 @@ impl CatalogDb {
         query: &str,
         category_id: Option<&str>,
         limit: usize,
-    ) -> Vec<String> {
+    ) -> Vec<(Uuid, String)> {
         let ids = self.search_fts_or_like("series", query, category_id, limit);
         trace!(%query, n = ids.len(), "search_series");
         ids
+    }
+
+    /// Profile connections in a stable order — `HashMap` iteration would
+    /// make the shared `limit` land on different profiles from run to run.
+    fn ordered_conns(&self) -> Vec<(Uuid, &Connection)> {
+        let mut ids: Vec<Uuid> = self.conns.keys().copied().collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|id| (id, &self.conns[&id]))
+            .collect()
     }
 
     fn search_fts_or_like(
@@ -706,7 +723,7 @@ impl CatalogDb {
         query: &str,
         category_id: Option<&str>,
         limit: usize,
-    ) -> Vec<String> {
+    ) -> Vec<(Uuid, String)> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
@@ -726,7 +743,7 @@ impl CatalogDb {
         query: &str,
         category_id: Option<&str>,
         limit: usize,
-    ) -> Option<Vec<String>> {
+    ) -> Option<Vec<(Uuid, String)>> {
         let fts = format!("{table}_fts");
         // Every word must match (as a prefix), like the Live filter. Words are cut on
         // anything non-alphanumeric so `-` or `'` never reach the FTS5 syntax.
@@ -754,8 +771,8 @@ impl CatalogDb {
                  LIMIT ?2"
             )
         };
-        let mut out = Vec::new();
-        for conn in self.conns.values() {
+        let mut out: Vec<(Uuid, String)> = Vec::new();
+        for (source_id, conn) in self.ordered_conns() {
             if out.len() >= limit {
                 break;
             }
@@ -763,30 +780,19 @@ impl CatalogDb {
             let Ok(mut stmt) = conn.prepare(&sql) else {
                 continue;
             };
-            let ids: Vec<String> = if let Some(cid) = category_id {
-                let Ok(mut rows) = stmt.query(params![match_q, cid, remain as i64]) else {
-                    continue;
-                };
-                let mut collected = Vec::new();
-                while let Ok(Some(row)) = rows.next() {
-                    if let Ok(raw) = row.get::<_, String>(0) {
-                        collected.push(raw);
-                    }
-                }
-                collected
+            let rows = if let Some(cid) = category_id {
+                stmt.query(params![match_q, cid, remain as i64])
             } else {
-                let Ok(mut rows) = stmt.query(params![match_q, remain as i64]) else {
-                    continue;
-                };
-                let mut collected = Vec::new();
-                while let Ok(Some(row)) = rows.next() {
-                    if let Ok(raw) = row.get::<_, String>(0) {
-                        collected.push(raw);
-                    }
-                }
-                collected
+                stmt.query(params![match_q, remain as i64])
             };
-            out.extend(ids);
+            let Ok(mut rows) = rows else {
+                continue;
+            };
+            while let Ok(Some(row)) = rows.next() {
+                if let Ok(raw) = row.get::<_, String>(0) {
+                    out.push((source_id, raw));
+                }
+            }
         }
         if out.is_empty() {
             None
@@ -801,7 +807,7 @@ impl CatalogDb {
         query: &str,
         category_id: Option<&str>,
         limit: usize,
-    ) -> Vec<String> {
+    ) -> Vec<(Uuid, String)> {
         let escaped = query
             .trim()
             .to_ascii_lowercase()
@@ -809,50 +815,26 @@ impl CatalogDb {
             .replace('%', "\\%")
             .replace('_', "\\_");
         let q = format!("%{escaped}%");
-        let mut out = Vec::new();
-        for conn in self.conns.values() {
+        let mut out: Vec<(Uuid, String)> = Vec::new();
+        for (source_id, conn) in self.ordered_conns() {
             if out.len() >= limit {
                 break;
             }
             let remain = limit - out.len();
-            let ids = match category_id {
+            let collected = match category_id {
                 Some(cid) => {
                     let sql = format!(
                         "SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' AND category_id = ?2 LIMIT ?3"
                     );
-                    let Ok(mut stmt) = conn.prepare(&sql) else {
-                        continue;
-                    };
-                    let Ok(mut rows) = stmt.query(params![q, cid, remain as i64]) else {
-                        continue;
-                    };
-                    let mut collected = Vec::new();
-                    while let Ok(Some(row)) = rows.next() {
-                        if let Ok(raw) = row.get::<_, String>(0) {
-                            collected.push(raw);
-                        }
-                    }
-                    collected
+                    collect_ids(conn, &sql, params![q, cid, remain as i64])
                 }
                 None => {
                     let sql =
                         format!("SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' LIMIT ?2");
-                    let Ok(mut stmt) = conn.prepare(&sql) else {
-                        continue;
-                    };
-                    let Ok(mut rows) = stmt.query(params![q, remain as i64]) else {
-                        continue;
-                    };
-                    let mut collected = Vec::new();
-                    while let Ok(Some(row)) = rows.next() {
-                        if let Ok(raw) = row.get::<_, String>(0) {
-                            collected.push(raw);
-                        }
-                    }
-                    collected
+                    collect_ids(conn, &sql, params![q, remain as i64])
                 }
             };
-            out.extend(ids);
+            out.extend(collected.into_iter().map(|id| (source_id, id)));
         }
         out
     }
@@ -1056,6 +1038,23 @@ impl CatalogDb {
             let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
     }
+}
+
+/// Collect the first text column of every row `sql` yields (best-effort).
+fn collect_ids<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> Vec<String> {
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    let Ok(mut rows) = stmt.query(params) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    while let Ok(Some(row)) = rows.next() {
+        if let Ok(raw) = row.get::<_, String>(0) {
+            out.push(raw);
+        }
+    }
+    out
 }
 
 fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {

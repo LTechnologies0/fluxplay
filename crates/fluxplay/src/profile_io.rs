@@ -60,10 +60,12 @@ pub fn export_profile(source: &MediaSource, dest: &Path) -> Result<(), String> {
     let mut cat = File::open(&catalog).map_err(|e| format!("lecture catalog: {e}"))?;
     std::io::copy(&mut cat, &mut zip).map_err(|e| format!("copie catalog: {e}"))?;
 
-    // Include favorites that belong to this source (IDs present in catalog channels/vod).
+    // Include only favorites present in *this* source's catalog — favorites
+    // are global bare channel ids, so exporting the whole list would leak
+    // other panels' ids into this profile (and re-import them as matches here).
     {
         let state = crate::storage::load();
-        let favs: Vec<String> = state.settings.favorites.clone();
+        let favs = favorites_in_catalog(&catalog, &state.settings.favorites);
         if !favs.is_empty() {
             let raw = serde_json::to_vec_pretty(&favs).unwrap_or_default();
             zip.start_file("favorites.json", opts)
@@ -185,6 +187,35 @@ pub fn import_profile(archive: &Path) -> Result<MediaSource, String> {
     crate::storage::write_profile_source_json(&manifest.source);
     info!(%new_id, from = %old_id, "profile imported");
     Ok(manifest.source)
+}
+
+/// Keep only favorites whose channel id exists in this catalog. On any
+/// read failure keep the full list rather than silently dropping favorites.
+fn favorites_in_catalog(catalog: &Path, favorites: &[String]) -> Vec<String> {
+    if favorites.is_empty() {
+        return Vec::new();
+    }
+    let Ok(conn) = rusqlite::Connection::open(catalog) else {
+        return favorites.to_vec();
+    };
+    let Ok(mut stmt) = conn.prepare("SELECT id FROM channels") else {
+        return favorites.to_vec();
+    };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+        return favorites.to_vec();
+    };
+    let mut present: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for id in rows.flatten() {
+        present.insert(id);
+    }
+    if present.is_empty() {
+        return favorites.to_vec();
+    }
+    favorites
+        .iter()
+        .filter(|f| present.contains(*f))
+        .cloned()
+        .collect()
 }
 
 fn remap_catalog_source_id(path: &Path, old: Uuid, new: Uuid) -> Result<(), String> {

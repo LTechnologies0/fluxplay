@@ -119,12 +119,6 @@ pub fn parse_title_query(raw: &str) -> TitleQuery {
     TitleQuery { title, year }
 }
 
-/// Back-compat: title only.
-#[allow(dead_code)]
-pub fn clean_title(raw: &str) -> String {
-    parse_title_query(raw).title
-}
-
 fn extract_year(s: &str) -> Option<String> {
     // Prefer (YYYY) then [YYYY]
     for (open, close) in [('(', ')'), ('[', ']')] {
@@ -489,11 +483,13 @@ fn http() -> reqwest::Client {
         env!("CARGO_PKG_VERSION")
     );
     fluxplay_providers::app_http(&ua, 14).unwrap_or_else(|_| {
+        // Never panic on a metadata lookup (release is panic=abort): fall
+        // back to a bare client, like the image loader does.
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(14))
             .user_agent(ua)
             .build()
-            .expect("metadata HTTP client")
+            .unwrap_or_else(|_| reqwest::Client::new())
     })
 }
 

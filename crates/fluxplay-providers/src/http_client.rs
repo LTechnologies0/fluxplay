@@ -11,8 +11,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use fluxplay_core::{DnsMode, NetworkSettings};
-use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig, ResolverOpts};
+use hickory_resolver::config::{
+    NameServerConfig, NameServerConfigGroup, ResolverConfig, ResolverOpts,
+};
 use hickory_resolver::name_server::TokioConnectionProvider;
+use hickory_resolver::proto::xfer::Protocol;
 use hickory_resolver::TokioResolver;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tracing::{debug, info, warn};
@@ -246,23 +249,56 @@ fn parse_server_tokens(raw: &str) -> Vec<String> {
 }
 
 fn custom_servers(raw: &str) -> Option<NameServerConfigGroup> {
-    let mut ips: Vec<IpAddr> = Vec::new();
-    let mut port = 53u16;
+    // Each token keeps its own port (`1.1.1.1:5353, 9.9.9.9`): building the
+    // group per-IP mirrors `from_ips_clear` (one UDP + one TCP config per IP).
+    let mut configs: Vec<NameServerConfig> = Vec::new();
     for token in parse_server_tokens(raw) {
-        let (host, p) = split_host_port(&token, 53);
+        let (host, port) = split_host_port(&token, 53);
         let Ok(ip) = host.parse::<IpAddr>() else {
             warn!(server = %token, "skip non-IP DNS server (use DoH/DoT for hostnames)");
             continue;
         };
-        if ips.is_empty() {
-            port = p;
+        for protocol in [Protocol::Udp, Protocol::Tcp] {
+            configs.push(NameServerConfig {
+                socket_addr: SocketAddr::new(ip, port),
+                protocol,
+                tls_dns_name: None,
+                http_endpoint: None,
+                trust_negative_responses: true,
+                bind_addr: None,
+            });
         }
-        ips.push(ip);
     }
-    if ips.is_empty() {
+    if configs.is_empty() {
         None
     } else {
-        Some(NameServerConfigGroup::from_ips_clear(&ips, port, true))
+        Some(NameServerConfigGroup::from(configs))
+    }
+}
+
+/// Resolve a DoH/DoT hostname to IPs for the `socket_addr` hickory needs.
+/// Called only while building a (cached) HTTP client, never per request;
+/// the OS resolver is the bootstrap (same chicken-and-egg answer hickory's
+/// own presets dodge by hard-coding IPs).
+fn resolve_host_ips(host: &str, port: u16) -> Vec<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return vec![ip];
+    }
+    use std::net::ToSocketAddrs;
+    match (host, port).to_socket_addrs() {
+        Ok(addrs) => {
+            let mut ips: Vec<IpAddr> = Vec::new();
+            for addr in addrs {
+                if !ips.contains(&addr.ip()) && ips.len() < 4 {
+                    ips.push(addr.ip());
+                }
+            }
+            ips
+        }
+        Err(e) => {
+            warn!(%host, error = %e, "custom encrypted-DNS host does not resolve — preset fallback");
+            Vec::new()
+        }
     }
 }
 
@@ -279,43 +315,100 @@ fn split_host_port(token: &str, default_port: u16) -> (&str, u16) {
     (token.trim_matches(['[', ']']), default_port)
 }
 
-fn doh_config(url: &str) -> ResolverConfig {
-    let u = url.trim().to_ascii_lowercase();
+/// DoH group for `url`: known providers keep their hard-coded-IP presets
+/// (hickory `*_https()`), any other endpoint is honoured as written —
+/// host (IP or resolved), port and path — instead of silently becoming
+/// Cloudflare. `None` only when the URL cannot be parsed/resolved.
+fn doh_group(raw_url: &str) -> Option<NameServerConfigGroup> {
+    let u = raw_url.trim().to_ascii_lowercase();
     if u.contains("cloudflare") || u.contains("1.1.1.1") || u.contains("mozilla") {
-        return ResolverConfig::cloudflare_https();
+        return Some(NameServerConfigGroup::cloudflare_https());
     }
     if u.contains("dns.google") || u.contains("8.8.8.8") || u.contains("google") {
-        return ResolverConfig::google_https();
+        return Some(NameServerConfigGroup::google_https());
     }
     if u.contains("quad9") || u.contains("9.9.9.9") {
-        return ResolverConfig::quad9_https();
+        return Some(NameServerConfigGroup::quad9_https());
     }
-    warn!(url = %url, "unknown DoH URL — using Cloudflare DoH preset");
-    ResolverConfig::cloudflare_https()
+    let with_scheme = if u.contains("://") {
+        u.clone()
+    } else {
+        format!("https://{u}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    let host = parsed.host_str()?.trim_end_matches('.').to_string();
+    let port = parsed.port_or_known_default()?;
+    let ips = resolve_host_ips(&host, port);
+    if ips.is_empty() {
+        return None;
+    }
+    // hickory defaults a missing endpoint to `/dns-query` (connection_provider.rs).
+    let path = parsed.path();
+    let http_endpoint = (!path.is_empty() && path != "/").then(|| path.to_string());
+    let configs: Vec<NameServerConfig> = ips
+        .into_iter()
+        .map(|ip| NameServerConfig {
+            socket_addr: SocketAddr::new(ip, port),
+            protocol: Protocol::Https,
+            tls_dns_name: Some(host.clone()),
+            http_endpoint: http_endpoint.clone(),
+            trust_negative_responses: true,
+            bind_addr: None,
+        })
+        .collect();
+    Some(NameServerConfigGroup::from(configs))
 }
 
-fn dot_config(server: &str) -> ResolverConfig {
+fn doh_config(url: &str) -> ResolverConfig {
+    match doh_group(url) {
+        Some(group) => ResolverConfig::from_parts(None, vec![], group),
+        None => {
+            warn!("custom DoH URL unusable — using Cloudflare DoH preset");
+            ResolverConfig::cloudflare_https()
+        }
+    }
+}
+
+/// DoT group for `server` (`host` or `host:853`): known providers keep their
+/// presets; any other host — IP literal or hostname resolved at client-build
+/// time — is honoured instead of silently becoming Cloudflare.
+fn dot_group(server: &str) -> Option<NameServerConfigGroup> {
     let s = server.trim().to_ascii_lowercase();
     if s.contains("cloudflare") || s.starts_with("1.1.1.1") || s.starts_with("1.0.0.1") {
-        return ResolverConfig::cloudflare_tls();
+        return Some(NameServerConfigGroup::cloudflare_tls());
     }
     if s.contains("google")
         || s.starts_with("8.8.8.8")
         || s.starts_with("8.8.4.4")
         || s.contains("dns.google")
     {
-        return ResolverConfig::google_tls();
+        return Some(NameServerConfigGroup::google_tls());
     }
     if s.contains("quad9") || s.starts_with("9.9.9.9") {
-        return ResolverConfig::quad9_tls();
+        return Some(NameServerConfigGroup::quad9_tls());
     }
     let (host, port) = split_host_port(&s, 853);
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        let group = NameServerConfigGroup::from_ips_tls(&[ip], port, host.to_string(), true);
-        return ResolverConfig::from_parts(None, vec![], group);
+    let host = host.trim_end_matches('.');
+    let ips = resolve_host_ips(host, port);
+    if ips.is_empty() {
+        return None;
     }
-    warn!(server = %server, "unknown DoT server — using Cloudflare DoT");
-    ResolverConfig::cloudflare_tls()
+    Some(NameServerConfigGroup::from_ips_tls(
+        &ips,
+        port,
+        host.to_string(),
+        true,
+    ))
+}
+
+fn dot_config(server: &str) -> ResolverConfig {
+    match dot_group(server) {
+        Some(group) => ResolverConfig::from_parts(None, vec![], group),
+        None => {
+            warn!("custom DoT server unusable — using Cloudflare DoT");
+            ResolverConfig::cloudflare_tls()
+        }
+    }
 }
 
 /// Bootstrap resolve (clearnet) using WG profile DNS — Endpoint only, before tunnel up.
@@ -360,5 +453,45 @@ pub async fn probe_dns(hostname: &str) -> String {
             }
         }
         Err(e) => format!("échec résolution {host}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_servers_keep_per_token_ports() {
+        let group = custom_servers("1.1.1.1:5353, 9.9.9.9:53").expect("two servers");
+        let ports: Vec<u16> = group.iter().map(|c| c.socket_addr.port()).collect();
+        assert_eq!(ports, vec![5353, 5353, 53, 53]);
+    }
+
+    #[test]
+    fn custom_doh_url_is_honoured() {
+        let group = doh_group("https://1.2.3.4:8443/custom-path").expect("custom DoH group");
+        assert_eq!(group.len(), 1);
+        let cfg = &group[0];
+        assert_eq!(cfg.socket_addr, SocketAddr::from(([1, 2, 3, 4], 8443)));
+        assert_eq!(cfg.protocol, Protocol::Https);
+        assert_eq!(cfg.tls_dns_name.as_deref(), Some("1.2.3.4"));
+        assert_eq!(cfg.http_endpoint.as_deref(), Some("/custom-path"));
+    }
+
+    #[test]
+    fn custom_dot_ip_is_honoured() {
+        let group = dot_group("1.2.3.4:5353").expect("custom DoT group");
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].socket_addr, SocketAddr::from(([1, 2, 3, 4], 5353)));
+        assert_eq!(group[0].protocol, Protocol::Tls);
+        assert_eq!(group[0].tls_dns_name.as_deref(), Some("1.2.3.4"));
+    }
+
+    #[test]
+    fn known_doh_presets_unchanged() {
+        let group = doh_group("https://cloudflare-dns.com/dns-query").expect("preset");
+        assert!(group
+            .iter()
+            .all(|c| c.tls_dns_name.as_deref() == Some("cloudflare-dns.com")));
     }
 }

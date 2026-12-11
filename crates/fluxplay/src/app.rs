@@ -600,11 +600,11 @@ pub(crate) enum Message {
         sources: Vec<Uuid>,
         result: Result<Vec<SeriesItem>, String>,
     },
-    OpenSeries(String),
+    OpenSeries(String, Option<Uuid>),
     SeriesDetailLoaded(Result<SeriesItem, String>),
     SeriesEpisodesEnriched(SeriesItem),
     CloseSeriesDetail,
-    OpenVodDetail(String),
+    OpenVodDetail(String, Option<Uuid>),
     VodDetailLoaded(Result<VodItem, String>),
     /// Parallel Xtream `get_vod_info` batch after catalog load/reload.
     VodInfoBatch(Vec<VodItem>),
@@ -1246,7 +1246,7 @@ impl FluxPlay {
         );
         // Soft budget cliffs + ±px stage noise — dampen tiny jitter only.
         // Never block upgrades (30→60) or large intentional drops.
-        if !force_probe {
+        if !force_probe && !self.display_caps.video_hz_explicit {
             let a = prev_video_hz as i32;
             let b = self.display_caps.video_hz as i32;
             let delta = b - a;
@@ -1418,9 +1418,12 @@ impl FluxPlay {
             };
             // Soft-render: poll at display_caps.video_hz; Surface path: light time/chrome only.
             let period_ms = if soft_video {
-                // Sample every monitor refresh. A content-fps tick phase-drifts
-                // against the snapped 3-2 cadence and shows up as micro-stutter.
-                crate::display_caps::period_ms(self.display_probe.monitor_hz.max(24))
+                // Auto: sample every monitor refresh (env-adjusted) — a
+                // content-fps tick phase-drifts against the snapped 3-2
+                // cadence and shows up as micro-stutter. An explicit FPS
+                // vidéo ceiling (réglage ou FLUXPLAY_VIDEO_FPS) ticks at the
+                // capped rate instead, so the setting actually caps polls.
+                crate::display_caps::period_ms(self.display_caps.video_tick_hz())
             } else if self.sleep_until.is_some() {
                 1000
             } else if playing_like && player_open {
@@ -1797,7 +1800,10 @@ impl FluxPlay {
     /// Pull one soft frame and start GPU allocate. Caller must ensure `!video_upload_busy`.
     fn enqueue_soft_video_frame(&mut self) -> Option<Task<Message>> {
         let (rw, rh) = self.soft_present_wh();
-        let hz = self.display_probe.monitor_hz.max(self.display_caps.video_hz);
+        // present_hz describes the *screen* to mpv (`display-fps-override`),
+        // so it stays at the (env-adjusted) monitor refresh — the explicit
+        // vidéo cap limits our poll tick (`video_tick_hz`), not the display.
+        let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
         self.session.set_present_hz(hz);
         let (w, h, rgba) = self.session.pull_video_frame(rw, rh)?;
         // Keep sticky pull size; only commit WH to layout/caps after GPU Ok.
@@ -1829,7 +1835,7 @@ impl FluxPlay {
             return;
         }
         let (rw, rh) = self.soft_present_wh();
-        let hz = self.display_probe.monitor_hz.max(self.display_caps.video_hz);
+        let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
         self.session.set_present_hz(hz);
         crate::video_stage::set_aspect(self.session.aspect.ratio());
         let Some(frame) = self.session.pull_frame(rw, rh) else {
@@ -1969,7 +1975,7 @@ impl FluxPlay {
                             self.tab = Tab::Vod;
                             return Task::batch([
                                 size_task,
-                                Task::done(Message::OpenVodDetail(v.id)),
+                                Task::done(Message::OpenVodDetail(v.id.clone(), v.source_id)),
                             ]);
                         }
                     }
@@ -3565,7 +3571,7 @@ impl FluxPlay {
                     && self.session.frame_needs_redraw()
                 {
                     let (rw, rh) = self.soft_present_wh();
-                    let hz = self.display_probe.monitor_hz.max(self.display_caps.video_hz);
+                    let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
                     self.session.set_present_hz(hz);
                     if self.video_pending.is_some() {
                         /* Keep the frame already waiting. Pulling again dropped it
@@ -4897,7 +4903,9 @@ impl FluxPlay {
             }
             Message::MetaEnriched { series, vod } => {
                 for (id, source_id, patch) in series {
-                    if let Some(item) = self.bundle.series.iter_mut().find(|s| s.id == id) {
+                    if let Some(item) = series_pos(&self.bundle.series, &id, source_id)
+                        .and_then(|i| self.bundle.series.get_mut(i))
+                    {
                         patch.apply_series(item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, source_id.or(item.source_id))
                         {
@@ -4910,7 +4918,9 @@ impl FluxPlay {
                     }
                 }
                 for (id, source_id, patch) in vod {
-                    if let Some(item) = self.bundle.vod.iter_mut().find(|v| v.id == id) {
+                    if let Some(item) = vod_pos(&self.bundle.vod, &id, source_id)
+                        .and_then(|i| self.bundle.vod.get_mut(i))
+                    {
                         patch.apply_vod(item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, source_id.or(item.source_id))
                         {
@@ -4924,7 +4934,9 @@ impl FluxPlay {
                 }
                 // Refresh open series detail if it was enriched.
                 if let Some(detail) = &self.series_detail {
-                    if let Some(updated) = self.bundle.series.iter().find(|s| s.id == detail.id) {
+                    if let Some(updated) = series_pos(&self.bundle.series, &detail.id, detail.source_id)
+                        .and_then(|i| self.bundle.series.get(i))
+                    {
                         let mut d = updated.clone();
                         if d.seasons.is_empty() {
                             d.seasons = detail.seasons.clone();
@@ -4933,7 +4945,9 @@ impl FluxPlay {
                     }
                 }
                 if let Some(detail) = &self.vod_detail {
-                    if let Some(updated) = self.bundle.vod.iter().find(|v| v.id == detail.id) {
+                    if let Some(updated) = vod_pos(&self.bundle.vod, &detail.id, detail.source_id)
+                        .and_then(|i| self.bundle.vod.get(i))
+                    {
                         self.vod_detail = Some(updated.clone());
                     }
                 }
@@ -4941,7 +4955,9 @@ impl FluxPlay {
             }
             Message::VodInfoBatch(items) => {
                 for item in items {
-                    if let Some(existing) = self.bundle.vod.iter_mut().find(|v| v.id == item.id) {
+                    if let Some(existing) = vod_pos(&self.bundle.vod, &item.id, item.source_id)
+                        .and_then(|i| self.bundle.vod.get_mut(i))
+                    {
                         merge_xtream_vod_fields(existing, &item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, existing.source_id) {
                             let mut saved = existing.clone();
@@ -4952,7 +4968,14 @@ impl FluxPlay {
                         }
                     }
                     if self.vod_detail.as_ref().map(|d| d.id.as_str()) == Some(item.id.as_str()) {
-                        if let Some(updated) = self.bundle.vod.iter().find(|v| v.id == item.id) {
+                        let src = self
+                            .vod_detail
+                            .as_ref()
+                            .and_then(|d| d.source_id)
+                            .or(item.source_id);
+                        if let Some(updated) = vod_pos(&self.bundle.vod, &item.id, src)
+                            .and_then(|i| self.bundle.vod.get(i))
+                        {
                             self.vod_detail = Some(updated.clone());
                         }
                     }
@@ -5359,7 +5382,7 @@ impl FluxPlay {
                     Err(_) => {}
                 }
             }
-            Message::OpenSeries(id) => {
+            Message::OpenSeries(id, source_id) => {
                 self.pressed_mosaic = None;
                 if self.consume_browse_drag_suppress() {
                     return Task::none();
@@ -5368,7 +5391,9 @@ impl FluxPlay {
                 self.detail_meta_loading = false;
                 self.browse_scroll_y = 0.0;
                 self.browse_view_h = 0.0;
-                if let Some(existing) = self.bundle.series.iter().find(|s| s.id == id) {
+                if let Some(existing) = series_pos(&self.bundle.series, &id, source_id)
+                    .and_then(|i| self.bundle.series.get(i))
+                {
                     let mut detail = existing.clone();
                     if detail.seasons.is_empty() {
                         if let Some(raw) = self
@@ -5389,12 +5414,10 @@ impl FluxPlay {
                 }
                 self.status = "Chargement épisodes…".into();
                 let translate = self.translate_open_detail_task();
-                let wanted = self
-                    .bundle
-                    .series
-                    .iter()
-                    .find(|s| s.id == id)
-                    .and_then(|s| s.source_id);
+                let wanted = series_pos(&self.bundle.series, &id, source_id)
+                    .and_then(|i| self.bundle.series.get(i))
+                    .and_then(|s| s.source_id)
+                    .or(source_id);
                 let src = self
                     .sources
                     .iter()
@@ -5439,8 +5462,10 @@ impl FluxPlay {
                         item.seasons.len()
                     );
                     let mut to_persist: Option<SeriesItem> = None;
+                    let existing = series_pos(&self.bundle.series, &item.id, item.source_id)
+                        .and_then(|i| self.bundle.series.get_mut(i));
                     let in_catalog =
-                        match self.bundle.series.iter_mut().find(|s| s.id == item.id) {
+                        match existing {
                             Some(existing) => {
                                 merge_xtream_series_fields(existing, &item);
                                 to_persist = Some(existing.clone());
@@ -5474,7 +5499,9 @@ impl FluxPlay {
                 Err(e) => self.status = format!("Série: {e}"),
             },
             Message::SeriesEpisodesEnriched(item) => {
-                if let Some(existing) = self.bundle.series.iter_mut().find(|s| s.id == item.id) {
+                if let Some(existing) = series_pos(&self.bundle.series, &item.id, item.source_id)
+                    .and_then(|i| self.bundle.series.get_mut(i))
+                {
                     existing.seasons = item.seasons.clone();
                 }
                 let open = self.series_detail.as_ref().map(|d| d.id.as_str()) == Some(item.id.as_str());
@@ -5505,7 +5532,7 @@ impl FluxPlay {
                     self.refresh_browse_art(),
                 ]);
             }
-            Message::OpenVodDetail(id) => {
+            Message::OpenVodDetail(id, source_id) => {
                 self.pressed_mosaic = None;
                 if self.consume_browse_drag_suppress() {
                     return Task::none();
@@ -5513,7 +5540,10 @@ impl FluxPlay {
                 self.series_detail = None;
                 self.browse_scroll_y = 0.0;
                 self.browse_view_h = 0.0;
-                let Some(item) = self.bundle.vod.iter().find(|v| v.id == id).cloned() else {
+                let Some(item) = vod_pos(&self.bundle.vod, &id, source_id)
+                    .and_then(|i| self.bundle.vod.get(i))
+                    .cloned()
+                else {
                     self.status = "Film introuvable".into();
                     return Task::none();
                 };
@@ -5555,7 +5585,9 @@ impl FluxPlay {
             }
             Message::VodDetailLoaded(result) => match result {
                 Ok(item) => {
-                    if let Some(existing) = self.bundle.vod.iter_mut().find(|v| v.id == item.id) {
+                    if let Some(existing) = vod_pos(&self.bundle.vod, &item.id, item.source_id)
+                        .and_then(|i| self.bundle.vod.get_mut(i))
+                    {
                         merge_xtream_vod_fields(existing, &item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, existing.source_id) {
                             let mut saved = existing.clone();
@@ -5650,7 +5682,14 @@ impl FluxPlay {
                     }
                 }
                 if is_series {
-                    if let Some(item) = self.bundle.series.iter_mut().find(|s| s.id == id) {
+                    let detail_src = self
+                        .series_detail
+                        .as_ref()
+                        .filter(|d| d.id == id)
+                        .and_then(|d| d.source_id);
+                    if let Some(item) = series_pos(&self.bundle.series, &id, detail_src)
+                        .and_then(|i| self.bundle.series.get_mut(i))
+                    {
                         patch.apply_series(item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
                             let mut saved = item.clone();
@@ -5672,7 +5711,14 @@ impl FluxPlay {
                         }
                     }
                 } else {
-                    if let Some(item) = self.bundle.vod.iter_mut().find(|v| v.id == id) {
+                    let detail_src = self
+                        .vod_detail
+                        .as_ref()
+                        .filter(|d| d.id == id)
+                        .and_then(|d| d.source_id);
+                    if let Some(item) = vod_pos(&self.bundle.vod, &id, detail_src)
+                        .and_then(|i| self.bundle.vod.get_mut(i))
+                    {
                         patch.apply_vod(item);
                         if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
                             let mut saved = item.clone();
@@ -6314,41 +6360,50 @@ impl FluxPlay {
         } else {
             Vec::new()
         };
-        let vod_rows: Vec<(usize, String, String, Option<String>)> = if matches!(tab, Tab::Vod) {
-            if q.is_empty() && lang.is_none() {
-                // Category filter only — skip name clone.
-                self.bundle
-                    .vod
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| (i, String::new(), String::new(), v.category_id.clone()))
-                    .collect()
-            } else {
-                self.bundle
-                    .vod
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| (i, v.id.clone(), v.name.clone(), v.category_id.clone()))
-                    .collect()
-            }
+        let vod_rows: BrowseRows =
+            if matches!(tab, Tab::Vod) {
+                if q.is_empty() && lang.is_none() {
+                    // Category filter only — skip name clone.
+                    self.bundle
+                        .vod
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            (i, String::new(), String::new(), v.category_id.clone(), v.source_id)
+                        })
+                        .collect()
+                } else {
+                    self.bundle
+                        .vod
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            (i, v.id.clone(), v.name.clone(), v.category_id.clone(), v.source_id)
+                        })
+                        .collect()
+                }
         } else {
             Vec::new()
         };
-        let series_rows: Vec<(usize, String, String, Option<String>)> =
+        let series_rows: BrowseRows =
             if matches!(tab, Tab::Series) {
                 if q.is_empty() && lang.is_none() {
                     self.bundle
                         .series
                         .iter()
                         .enumerate()
-                        .map(|(i, s)| (i, String::new(), String::new(), s.category_id.clone()))
+                        .map(|(i, s)| {
+                            (i, String::new(), String::new(), s.category_id.clone(), s.source_id)
+                        })
                         .collect()
                 } else {
                     self.bundle
                         .series
                         .iter()
                         .enumerate()
-                        .map(|(i, s)| (i, s.id.clone(), s.name.clone(), s.category_id.clone()))
+                        .map(|(i, s)| {
+                            (i, s.id.clone(), s.name.clone(), s.category_id.clone(), s.source_id)
+                        })
                         .collect()
                 }
             } else {
@@ -8216,7 +8271,7 @@ impl FluxPlay {
                         ti.title,
                         meta,
                         v.id.clone(),
-                        Message::OpenVodDetail(v.id.clone()),
+                        Message::OpenVodDetail(v.id.clone(), v.source_id),
                         ui,
                         tile_w,
                         thumb,
@@ -8946,7 +9001,7 @@ impl FluxPlay {
                         ti.title,
                         meta,
                         s.id.clone(),
-                        Message::OpenSeries(s.id.clone()),
+                        Message::OpenSeries(s.id.clone(), s.source_id),
                         ui,
                         tile_w,
                         thumb,
@@ -10106,6 +10161,31 @@ fn sanitize_sources(sources: &mut [MediaSource]) {
     }
 }
 
+/// `(index, id, name, category_id, source_id)` snapshot rows for the
+/// off-thread browse-index build.
+type BrowseRows = Vec<(usize, String, String, Option<String>, Option<Uuid>)>;
+
+/// Index of the `(source_id, id)` row, falling back to the first bare-id
+/// match (demo / source-less items). Content ids collide across panels, so
+/// every id-keyed lookup must prefer the exact pair when a source is known.
+fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
+    if let Some(src) = source {
+        if let Some(i) = vod.iter().position(|v| v.id == id && v.source_id == Some(src)) {
+            return Some(i);
+        }
+    }
+    vod.iter().position(|v| v.id == id)
+}
+
+fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<usize> {
+    if let Some(src) = source {
+        if let Some(i) = series.iter().position(|s| s.id == id && s.source_id == Some(src)) {
+            return Some(i);
+        }
+    }
+    series.iter().position(|s| s.id == id)
+}
+
 // Off-thread index build; each arg is an owned snapshot — a params struct adds indirection only.
 #[allow(clippy::too_many_arguments)]
 fn build_browse_index_blocking(
@@ -10116,8 +10196,8 @@ fn build_browse_index_blocking(
     series_cat: Option<String>,
     catalog_db: Option<&crate::catalog_db::CatalogDb>,
     live_rows: Vec<(usize, String, Option<String>)>,
-    vod_rows: Vec<(usize, String, String, Option<String>)>,
-    series_rows: Vec<(usize, String, String, Option<String>)>,
+    vod_rows: BrowseRows,
+    series_rows: BrowseRows,
     lang: Option<std::sync::Arc<LangCtx>>,
     progress: std::sync::Arc<crate::async_jobs::JobProgress>,
 ) -> (BrowseIndex, Vec<EpisodeFlat>) {
@@ -10172,17 +10252,24 @@ fn build_browse_index_blocking(
                 if !q.is_empty() {
                     if let Some(db) = catalog_db {
                         let found = db.search_vod_ids(&q, cat, 50_000);
-                        let want: std::collections::HashSet<&str> =
-                            found.iter().map(String::as_str).collect();
+                        let want: std::collections::HashSet<(Uuid, &str)> =
+                            found.iter().map(|(s, id)| (*s, id.as_str())).collect();
+                        let want_ids: std::collections::HashSet<&str> =
+                            found.iter().map(|(_, id)| id.as_str()).collect();
                         progress.set_total(vod_rows.len() as u64);
                         let mut out = Vec::with_capacity(found.len());
                         for chunk in vod_rows.chunks(DEFAULT_CHUNK) {
-                            for (i, id, name, c) in chunk {
+                            for (i, id, name, c, src) in chunk {
                                 let cat_ok = cat
                                     .map(|cid| c.as_deref() == Some(cid))
                                     .unwrap_or(true);
+                                // (source, id) identity: bare ids collide across panels.
+                                let hit = match src {
+                                    Some(s) => want.contains(&(*s, id.as_str())),
+                                    None => want_ids.contains(id.as_str()),
+                                };
                                 if cat_ok
-                                    && want.contains(id.as_str())
+                                    && hit
                                     && lang
                                         .as_deref()
                                         .map(|l| l.keeps_title(name, c.as_deref()))
@@ -10200,7 +10287,7 @@ fn build_browse_index_blocking(
             progress.set_total(vod_rows.len() as u64);
             let mut out = Vec::with_capacity(vod_rows.len().min(65_536));
             for chunk in vod_rows.chunks(DEFAULT_CHUNK) {
-                for (i, _id, name, c) in chunk {
+                for (i, _id, name, c, _src) in chunk {
                     let cat_ok = cat.map(|cid| c.as_deref() == Some(cid)).unwrap_or(true);
                     let q_ok = q_lc
                         .as_deref()
@@ -10233,17 +10320,23 @@ fn build_browse_index_blocking(
             if !q.is_empty() {
                 if let Some(db) = catalog_db {
                     let found = db.search_series_ids(&q, cat, 50_000);
-                    let want: std::collections::HashSet<&str> =
-                        found.iter().map(String::as_str).collect();
+                    let want: std::collections::HashSet<(Uuid, &str)> =
+                        found.iter().map(|(s, id)| (*s, id.as_str())).collect();
+                    let want_ids: std::collections::HashSet<&str> =
+                        found.iter().map(|(_, id)| id.as_str()).collect();
                     progress.set_total(series_rows.len() as u64);
                     let mut out = Vec::with_capacity(found.len());
                     for chunk in series_rows.chunks(DEFAULT_CHUNK) {
-                        for (i, id, name, c) in chunk {
+                        for (i, id, name, c, src) in chunk {
                             let cat_ok = cat
                                 .map(|cid| c.as_deref() == Some(cid))
                                 .unwrap_or(true);
+                            let hit = match src {
+                                Some(s) => want.contains(&(*s, id.as_str())),
+                                None => want_ids.contains(id.as_str()),
+                            };
                             if cat_ok
-                                && want.contains(id.as_str())
+                                && hit
                                 && lang
                                     .as_deref()
                                     .map(|l| l.keeps_title(name, c.as_deref()))
@@ -10260,7 +10353,7 @@ fn build_browse_index_blocking(
             progress.set_total(series_rows.len() as u64);
             let mut out = Vec::with_capacity(series_rows.len().min(65_536));
             for chunk in series_rows.chunks(DEFAULT_CHUNK) {
-                for (i, _id, name, c) in chunk {
+                for (i, _id, name, c, _src) in chunk {
                     let cat_ok = cat.map(|cid| c.as_deref() == Some(cid)).unwrap_or(true);
                     let q_ok = q_lc
                         .as_deref()
@@ -11062,10 +11155,10 @@ fn ui_action_label(message: &Message) -> Option<&'static str> {
         Message::DiagnosePortals => "diag.portals",
         Message::ToggleFavorite(_) => "fav.toggle",
         Message::SelectBrowseCategory(_) => "nav.categorie",
-        Message::OpenSeries(_) => "series.open",
+        Message::OpenSeries(..) => "series.open",
         Message::SeriesEpisodesEnriched(_) => "series.episodes_meta",
         Message::CloseSeriesDetail => "series.close",
-        Message::OpenVodDetail(_) => "vod.open_detail",
+        Message::OpenVodDetail(..) => "vod.open_detail",
         Message::VodDetailLoaded(_) => "vod.detail_loaded",
         Message::VodInfoBatch(_) => "vod.info_batch",
         Message::CloseVodDetail => "vod.close_detail",

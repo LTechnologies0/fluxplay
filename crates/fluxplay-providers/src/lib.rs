@@ -316,7 +316,7 @@ pub async fn attach_epg(source: &MediaSource, mut bundle: PlaylistBundle) -> Res
     }
     debug!(source_id = %source.id, "attach_epg fetch");
     let client = http_client()?;
-    let resp = match client.get(epg_url).send().await {
+    let mut resp = match client.get(epg_url).send().await {
         Ok(r) => r,
         Err(e) => {
             warn!(error = %redact_error(&e), "EPG attach fetch failed");
@@ -324,20 +324,33 @@ pub async fn attach_epg(source: &MediaSource, mut bundle: PlaylistBundle) -> Res
         }
     };
     if let Some(len) = resp.content_length() {
-        if len > 8_000_000 {
+        if len > MAX_EPG_BYTES {
             warn!(len, "EPG too large — skipped");
             return Ok(bundle);
         }
     }
-    let bytes = match resp.bytes().await {
-        Ok(b) => b,
-        Err(e) => {
-            warn!(error = %redact_error(&e), "EPG body failed");
-            return Ok(bundle);
+    // Stream under the cap: a chunked (length-less) or lying server must not
+    // make us buffer an unbounded body before the size check can fire.
+    let mut bytes = Vec::new();
+    let mut too_large = false;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() + chunk.len() > MAX_EPG_BYTES as usize {
+                    too_large = true;
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(e) => {
+                warn!(error = %redact_error(&e), "EPG body failed");
+                return Ok(bundle);
+            }
         }
-    };
-    if bytes.len() > 8_000_000 {
-        warn!(len = bytes.len(), "EPG too large — skipped");
+    }
+    if too_large {
+        warn!(cap = MAX_EPG_BYTES, "EPG too large — skipped");
         return Ok(bundle);
     }
     // `epg.xml.gz` served as a file (`application/gzip`, no Content-Encoding) is not

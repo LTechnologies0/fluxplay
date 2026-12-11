@@ -145,6 +145,27 @@ fn read_entry(key: &str) -> Option<(Value, u64)> {
     Some((value, age))
 }
 
+/// Write via a unique temp file + rename, so a concurrent reader (or a crash
+/// mid-write) never sees a truncated entry. The `.meta` rename lands last:
+/// it is the freshness witness `read_entry` trusts.
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{seq}", std::process::id()));
+    let write = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_data()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if write.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write
+}
+
 pub fn put(key: &str, value: &Value) {
     let root = cache_root();
     if let Err(e) = std::fs::create_dir_all(&root) {
@@ -155,11 +176,14 @@ pub fn put(key: &str, value: &Value) {
     let meta = meta_path(key);
     match serde_json::to_vec(value) {
         Ok(bytes) => {
-            if let Err(e) = std::fs::write(&path, bytes) {
+            if let Err(e) = write_atomic(&path, &bytes) {
                 warn!(error = %e, "xtream cache write failed");
                 return;
             }
-            let _ = std::fs::write(&meta, now_secs().to_string());
+            if let Err(e) = write_atomic(&meta, now_secs().to_string().as_bytes()) {
+                warn!(error = %e, "xtream cache meta write failed");
+                return;
+            }
             trace!(%key, "xtream cache put");
         }
         Err(e) => warn!(error = %e, "xtream cache serialize failed"),

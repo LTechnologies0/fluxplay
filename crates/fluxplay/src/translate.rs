@@ -28,7 +28,7 @@ fn http() -> reqwest::Client {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(12))
                 .build()
-                .expect("translate HTTP client")
+                .unwrap_or_else(|_| reqwest::Client::new())
         })
 }
 

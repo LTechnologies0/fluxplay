@@ -51,8 +51,6 @@ pub struct ImageCache {
     touch_gen: HashMap<String, u64>,
     clock: u64,
     inflight: HashSet<String>,
-    /// URL → profile that requested the fetch (for disk path).
-    inflight_source: HashMap<String, Option<Uuid>>,
     /// Permanent fail (HTTP 4xx / garbage body).
     failed: HashSet<String>,
     /// Transient fail — skip until Instant (connect / DNS / SOCKS).
@@ -72,7 +70,6 @@ impl Default for ImageCache {
             touch_gen: HashMap::new(),
             clock: 0,
             inflight: HashSet::new(),
-            inflight_source: HashMap::new(),
             failed: HashSet::new(),
             soft_fail: HashMap::new(),
             host_circuit: HashMap::new(),
@@ -163,29 +160,10 @@ impl ImageCache {
         }
         trace!(url = %fluxplay_providers::redact_urls(&url_n), ?source_id, "image fetch enqueue");
         self.inflight.insert(url_n.clone());
-        self.inflight_source.insert(url_n.clone(), source_id);
         RequestOutcome::Fetch {
             url: url_n,
             source_id,
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn take_inflight_source(&mut self, url: &str) -> Option<Uuid> {
-        self.inflight_source.remove(url).flatten()
-    }
-
-    #[allow(dead_code)]
-    pub fn insert_bytes(&mut self, url: String, bytes: Vec<u8>) {
-        self.inflight.remove(&url);
-        self.inflight_source.remove(&url);
-        self.soft_fail.remove(&url);
-        if bytes.len() < 64 || looks_like_html(&bytes) {
-            self.insert_failed(url);
-            return;
-        }
-        let bytes = downscale_for_ui(bytes, self.decode_edge_px);
-        self.insert_ui_bytes(url, bytes);
     }
 
     /// Insert bytes already prepared for UI (decoded/downscaled off-thread).
@@ -205,7 +183,6 @@ impl ImageCache {
 
     pub fn insert_ui_bytes(&mut self, url: String, bytes: Vec<u8>) {
         self.inflight.remove(&url);
-        self.inflight_source.remove(&url);
         self.soft_fail.remove(&url);
         if let Some(host) = host_key(&url) {
             // Success resets the circuit so a flaky host can recover.
@@ -238,7 +215,6 @@ impl ImageCache {
     pub fn mark_failed(&mut self, url: String) {
         debug!(url = %fluxplay_providers::redact_urls(&url), "image mark failed (permanent)");
         self.inflight.remove(&url);
-        self.inflight_source.remove(&url);
         self.soft_fail.remove(&url);
         self.insert_failed(url);
     }
@@ -246,7 +222,6 @@ impl ImageCache {
     /// Transient network error: cool the URL + bump host circuit (no retry storm).
     pub fn mark_soft_failed(&mut self, url: String) {
         self.inflight.remove(&url);
-        self.inflight_source.remove(&url);
         let now = Instant::now();
         // Amortized O(n) sweep: prune expired entries once the map grows large.
         if self.soft_fail.len() >= SOFT_FAIL_SWEEP_AT {
@@ -273,13 +248,6 @@ impl ImageCache {
                 );
             }
         }
-    }
-
-    /// Drop inflight without blacklisting — allows retry after transient network errors.
-    #[allow(dead_code)]
-    pub fn clear_inflight(&mut self, url: &str) {
-        self.inflight.remove(url);
-        self.inflight_source.remove(url);
     }
 }
 
@@ -580,14 +548,6 @@ pub async fn fetch_image_bytes(
 }
 
 /// Fetch then downscale on the blocking pool (iced `update` stays light).
-#[allow(dead_code)]
-pub async fn fetch_image_prepared(
-    url: String,
-    source_id: Option<Uuid>,
-) -> Result<(String, Option<Uuid>, Vec<u8>), (String, String)> {
-    fetch_image_prepared_edged(url, source_id, MAX_UI_EDGE_PX).await
-}
-
 pub async fn fetch_image_prepared_edged(
     url: String,
     source_id: Option<Uuid>,

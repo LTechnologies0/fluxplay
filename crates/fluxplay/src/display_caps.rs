@@ -105,12 +105,28 @@ pub struct DisplayCaps {
     pub probe: DisplayProbe,
     pub gui_hz: u32,
     pub video_hz: u32,
+    /// True when `video_hz` comes from an explicit ceiling (fixed
+    /// `FpsCapPref` or `FLUXPLAY_VIDEO_FPS`), not from the Auto derivation.
+    pub video_hz_explicit: bool,
     pub tuning: RuntimeTuning,
 }
 
 impl DisplayCaps {
     pub fn gui_period_ms(&self) -> u64 {
         period_ms(self.gui_hz)
+    }
+
+    /// Tick rate for soft-video polling. An explicit user/env ceiling is a
+    /// promise (30 means 30), so it ticks at `video_hz`. In Auto the tick
+    /// stays at the (env-adjusted) monitor refresh: a content-fps-derived
+    /// fixed period phase-drifts against the snapped 3-2 cadence and shows
+    /// up as micro-stutter, and `frame_needs_redraw` already skips idle polls.
+    pub fn video_tick_hz(&self) -> u32 {
+        if self.video_hz_explicit {
+            self.video_hz
+        } else {
+            self.probe.monitor_hz.max(24)
+        }
     }
 
     pub fn summary_line(&self) -> String {
@@ -214,8 +230,10 @@ pub fn resolve_caps(
         let capped = (cfps.ceil() as u32).saturating_add(4).max(MIN_HZ);
         video_auto = video_auto.min(capped);
     }
+    let video_env = env_u32("FLUXPLAY_VIDEO_FPS");
+    let video_hz_explicit = video_env.is_some() || video_pref.fixed_hz().is_some();
     #[allow(unused_mut)] // mutated only inside the Android cfg block below
-    let mut video_hz = resolve_pref(video_pref, env_u32("FLUXPLAY_VIDEO_FPS"), video_auto);
+    let mut video_hz = resolve_pref(video_pref, video_env, video_auto);
     #[cfg(target_os = "android")]
     {
         if let Some(caps) = crate::android_bridge::poll_android_device_caps() {
@@ -243,6 +261,7 @@ pub fn resolve_caps(
         probe,
         gui_hz: gui_hz.clamp(MIN_HZ, GUI_CAP_MAX),
         video_hz: video_hz.clamp(MIN_HZ, SOFT_PRESENT_MAX),
+        video_hz_explicit,
         tuning,
     }
 }
@@ -1019,6 +1038,47 @@ eDP-1 "BOE 0x0A1C"
         assert_eq!(period_ms(60), 17);
         assert_eq!(period_ms(120), 8);
         assert_eq!(period_ms(30), 33);
+    }
+
+    #[test]
+    fn explicit_video_cap_drives_tick_auto_stays_at_monitor() {
+        let probe = DisplayProbe {
+            monitor_name: "t".into(),
+            monitor_hz: 60,
+            monitor_w: 1920,
+            monitor_h: 1080,
+            gpu_name: "g".into(),
+            gpu_tier: GpuTier::Integrated,
+            gpu_topology: GpuTopology::single("g", GpuTier::Integrated),
+            cpu_logical: 8,
+            cpu_arch: "x86_64",
+            session: DisplaySession::Wayland,
+            os_label: "Test".into(),
+            on_battery: false,
+            source: "test",
+        };
+        let auto = resolve_caps(
+            FpsCapPref::Auto,
+            FpsCapPref::Auto,
+            Some((1280, 720)),
+            None,
+            Some(&probe),
+        );
+        assert!(!auto.video_hz_explicit);
+        // Auto polls at the panel rate (cadence stability), whatever the
+        // derived content/GPU budget says.
+        assert_eq!(auto.video_tick_hz(), auto.probe.monitor_hz.max(24));
+
+        let capped = resolve_caps(
+            FpsCapPref::Auto,
+            FpsCapPref::Hz30,
+            Some((1280, 720)),
+            None,
+            Some(&probe),
+        );
+        assert!(capped.video_hz_explicit);
+        assert_eq!(capped.video_hz, 30);
+        assert_eq!(capped.video_tick_hz(), 30);
     }
 
     #[test]
