@@ -28,8 +28,6 @@ pub enum BackendId {
     Mpv,
     Ffmpeg,
     External,
-    ExoPlayer,
-    AvPlayer,
 }
 
 
@@ -42,8 +40,6 @@ impl BackendId {
             Self::Mpv => "libmpv (natif)",
             Self::Ffmpeg => "FFmpeg (natif)",
             Self::External => "Lecteur système",
-            Self::ExoPlayer => "ExoPlayer (Android)",
-            Self::AvPlayer => "AVPlayer (iOS)",
         }
     }
 }
@@ -236,9 +232,6 @@ pub struct PlayOptions {
     /// HDR / gamut preference.
     #[serde(default)]
     pub hdr_mode: fluxplay_core::models::HdrPref,
-    /// LED vs AMOLED tone.
-    #[serde(default)]
-    pub display_panel: fluxplay_core::models::DisplayPanelPref,
     /// System player id for the External backend (`None` = OS default / best installed).
     #[serde(default)]
     pub external_player: Option<String>,
@@ -322,18 +315,10 @@ impl Default for PlayOptions {
             tonemap_hdr: true,
             video_max_wh: None,
             hdr_mode: Default::default(),
-            display_panel: Default::default(),
             external_player: None,
             media_title: None,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub enum PlayerEvent {
-    Started { backend: BackendId },
-    Stopped,
-    Error(String),
 }
 
 /// Detect available desktop backends (linked libmpv and/or PATH tools).
@@ -346,7 +331,7 @@ pub fn detect_backends() -> Vec<BackendInfo> {
             id: BackendId::Mpv,
             available: true,
             path: Some("libmpv".into()),
-            detail: if cfg!(feature = "static-link") {
+            detail: if cfg!(fluxplay_static_libmpv) {
                 "libmpv lié statiquement — HLS/DASH/RTSP/HW".into()
             } else {
                 "libmpv natif (FFI) — HLS/DASH/RTSP/RTMP/SRT, HW accel".into()
@@ -358,7 +343,7 @@ pub fn detect_backends() -> Vec<BackendInfo> {
         let mpv = which("mpv");
         out.push(BackendInfo {
             id: BackendId::Mpv,
-            available: mpv.is_some(),
+            available: mpv.is_some() && cfg!(feature = "cli-player"),
             path: mpv.clone(),
             detail: if mpv.is_some() {
                 "mpv CLI (fallback)".into()
@@ -401,7 +386,7 @@ pub fn detect_backends() -> Vec<BackendInfo> {
         out.push(BackendInfo {
             id: BackendId::Ffmpeg,
             // CLI path needs ffplay; bare ffmpeg cannot play without native embed.
-            available: ffplay.is_some(),
+            available: ffplay.is_some() && cfg!(feature = "cli-player"),
             path: ffplay.clone().or_else(|| which("ffmpeg")),
             detail: if ffplay.is_some() {
                 "ffplay CLI — fenêtre OS (pas d’embed; recompilez avec native-ffmpeg)".into()
@@ -444,14 +429,6 @@ pub fn detect_backends() -> Vec<BackendInfo> {
         });
     }
 
-    #[cfg(target_os = "ios")]
-    out.push(BackendInfo {
-        id: BackendId::AvPlayer,
-        available: true,
-        path: None,
-        detail: "AVPlayer via Swift shell".into(),
-    });
-
     debug!(
         count = out.len(),
         available = out.iter().filter(|b| b.available).count(),
@@ -492,6 +469,14 @@ fn soft_set(mpv: &crate::mpv_ffi::LibMpv, name: &str, value: &str) -> bool {
     }
 }
 
+/// Truthy env flag (`1`/`true`/`yes`); mere presence (e.g. `=0`) does not enable.
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    })
+}
+
 /// Strip CR/LF so referer / header values cannot inject lavf or mpv HTTP headers.
 fn sanitize_http_field(s: &str) -> String {
     s.chars().filter(|c| *c != '\r' && *c != '\n').collect()
@@ -514,70 +499,6 @@ fn tail_player_log() -> String {
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-/// Legacy helper — prefer letting mpv/ffplay follow redirects (avoids burning CDN tokens).
-fn resolve_playback_url(url: &str, ua: &str) -> Option<String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return None;
-    }
-    let heavy_ts = looks_like_mpeg_ts(url);
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(if heavy_ts { 8 } else { 12 }))
-        .user_agent(ua)
-        .build()
-        .ok()?;
-
-    let mut current = url.to_string();
-    for _ in 0..10 {
-        let mut req = client.get(&current);
-        if heavy_ts || looks_like_mpeg_ts(&current) {
-            req = req.header(reqwest::header::RANGE, "bytes=0-0");
-        }
-        let resp = match req.send() {
-            Ok(r) => r,
-            Err(_) => return if current == url { None } else { Some(current) },
-        };
-        let status = resp.status();
-        if status.is_redirection() {
-            let loc = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string);
-            drop(resp);
-            let Some(loc) = loc else {
-                break;
-            };
-            current = resolve_relative_url(&current, &loc);
-            continue;
-        }
-        if status.is_success() || status.as_u16() == 206 {
-            drop(resp);
-            return Some(current);
-        }
-        drop(resp);
-        break;
-    }
-    if current == url {
-        None
-    } else {
-        Some(current)
-    }
-}
-
-fn resolve_relative_url(base: &str, loc: &str) -> String {
-    if loc.starts_with("http://") || loc.starts_with("https://") {
-        return loc.to_string();
-    }
-    if let Ok(base_u) = url::Url::parse(base) {
-        if let Ok(joined) = base_u.join(loc) {
-            return joined.to_string();
-        }
-    }
-    loc.to_string()
 }
 
 fn which(bin: &str) -> Option<String> {
@@ -1167,7 +1088,20 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
 
     /// Android Surface / gpu-egl present (video not in iced RGBA).
     pub fn android_surface_present(&self) -> bool {
-        self.android_present.uses_surface() && self.has_embedded_video()
+        if !self.android_present.uses_surface() {
+            return false;
+        }
+        // `has_embedded_video()` is false for libmpv Surface (it reports the
+        // soft-RGBA pump), so gate on the actual native handle instead.
+        #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
+        if self.libmpv.is_some() {
+            return true;
+        }
+        #[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]
+        if self.libffmpeg.is_some() {
+            return true;
+        }
+        false
     }
 
     pub fn android_present_mode(&self) -> crate::AndroidPresentMode {
@@ -1386,9 +1320,6 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                         this.start_external(url).map(|_| ())
                     }
                 }
-                BackendId::ExoPlayer | BackendId::AvPlayer => Err(PlayerError::Backend(
-                    "Mobile decode is handled by the native shell (ExoPlayer/AVPlayer)".into(),
-                )),
             }
         };
 
@@ -1595,7 +1526,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             return mpv_cmd(path, &["seek", &format!("{secs}"), "relative"]);
         }
         if self.using_libffmpeg() {
-            return Ok(());
+            // libffmpeg selected but no live handle: nothing was sought.
+            return Err(PlayerError::Backend(
+                "seek non pris en charge par ce backend".into(),
+            ));
         }
         if self.using_ffplay_cli() {
             let key = if secs <= -25.0 {
@@ -1612,8 +1546,11 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                     "ffplay: xdotool seek failed (window introuvable ?)".into(),
                 ));
             }
+            return Ok(());
         }
-        Ok(())
+        Err(PlayerError::Backend(
+            "seek non pris en charge par ce backend".into(),
+        ))
     }
 
     pub fn seek_percent(&mut self, pct: f64) -> Result<()> {
@@ -1628,8 +1565,11 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             let dur = ff.duration_secs();
             if dur > 0.0 {
                 ff.seek(dur * pct / 100.0);
+                return Ok(());
             }
-            return Ok(());
+            return Err(PlayerError::Backend(
+                "durée inconnue — seek en % impossible".into(),
+            ));
         }
         if let Some(path) = &self.ipc_path {
             return mpv_cmd(
@@ -1637,7 +1577,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 &["seek", &format!("{pct}"), "absolute-percent"],
             );
         }
-        Ok(())
+        Err(PlayerError::Backend(
+            "seek non pris en charge par ce backend".into(),
+        ))
     }
 
     pub fn toggle_fullscreen(&mut self) -> Result<()> {
@@ -1823,8 +1765,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             // pushing VO behind audio on low-fps film.
             let offset = (1.0 / fps).clamp(0.005, 0.042);
             let v = format!("{offset:.4}");
-            if mpv.set_option("video-timing-offset", &v).is_err() {
-                soft_set(&mpv, "video-timing-offset", &v);
+            // Post-init: libmpv options are frozen, so set the runtime property.
+            if mpv.set_property("video-timing-offset", &v).is_err() {
+                debug!(name = "video-timing-offset", "runtime property skipped");
             }
         }
     }
@@ -2013,11 +1956,6 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
     pub fn set_af(&mut self, filter: &str) -> Result<()> {
         debug!(filter, "NativePlayer::set_af");
         self.set_prop("af", filter)
-    }
-
-    pub fn set_deinterlace(&mut self, on: bool) -> Result<()> {
-        debug!(on, "NativePlayer::set_deinterlace");
-        self.set_prop("deinterlace", if on { "yes" } else { "no" })
     }
 
     pub fn set_deinterlace_mode(&mut self, mode: &str) -> Result<()> {
@@ -2223,7 +2161,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             // Native GPU OS window (Celluloid-style) is opt-in — on Wayland it
             // floats as a second window and leaves only a poster in the app.
             // FLUXPLAY_NATIVE_VO=1 → vo=gpu-next + force-window.
-            if std::env::var_os("FLUXPLAY_NATIVE_VO").is_some() {
+            if env_flag("FLUXPLAY_NATIVE_VO") {
                 crate::AndroidPresentMode::NativeGpu
             } else {
                 crate::AndroidPresentMode::SoftRgba
@@ -2869,7 +2807,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         // Opt into stock ffplay (separate OS window) with FLUXPLAY_NATIVE_VO=1.
         #[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]
         {
-            let want_native = std::env::var_os("FLUXPLAY_NATIVE_VO").is_some();
+            let want_native = env_flag("FLUXPLAY_NATIVE_VO");
             if !want_native {
                 match self.start_libffmpeg(url) {
                     Ok(()) => return Ok(()),

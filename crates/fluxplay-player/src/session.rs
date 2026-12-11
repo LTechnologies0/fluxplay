@@ -410,6 +410,12 @@ impl StreamSession {
         self.error = None;
         self.position_secs = 0.0;
         self.duration_secs = 0.0;
+        // Drop the previous stream entirely: a failed open below must not
+        // leave its channel/backend/routed state attached to the new attempt.
+        self.channel = None;
+        self.routed = None;
+        self.backend = None;
+        self.started_at = None;
         match route(&channel.stream_url) {
             Ok(routed) => {
                 self.routed = Some(routed);
@@ -437,7 +443,6 @@ impl StreamSession {
                             "StreamSession play failed"
                         );
                         self.channel = Some(channel);
-                        self.started_at = Some(Utc::now());
                         self.state = PlaybackState::Error;
                         self.error = Some(e.to_string());
                         Err(e)
@@ -901,7 +906,13 @@ impl StreamSession {
     ) {
         let surface = self.native.android_surface_present();
         self.soft_vf_prefix = if surface { None } else { soft_vf_prefix };
-        let _ = panel_eq; // tone via color props (safe on Surface)
+        // Panel eq is a vf fragment (soft path only); on Surface the tone
+        // goes through color props instead, never a filter chain.
+        self.panel_eq = if surface {
+            None
+        } else {
+            panel_eq.filter(|s| !s.trim().is_empty())
+        };
         self.color_base = color_base;
         self.night_vf = night;
         if self.native.set_aspect(aspect.mpv_value()).is_ok() {
@@ -964,6 +975,11 @@ impl StreamSession {
         if let Some(soft) = &self.soft_vf_prefix {
             if !soft.is_empty() {
                 parts.push(soft.clone());
+            }
+        }
+        if let Some(eq) = &self.panel_eq {
+            if !eq.trim().is_empty() {
+                parts.push(eq.clone());
             }
         }
         let vf = parts.join(",");

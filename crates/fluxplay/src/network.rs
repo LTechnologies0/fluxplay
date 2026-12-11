@@ -12,6 +12,18 @@ pub fn wireguard_dir() -> PathBuf {
     storage::config_dir().join("wireguard")
 }
 
+/// Create the WireGuard dir owner-only (it holds a private key).
+fn ensure_wireguard_dir() -> Result<PathBuf, String> {
+    let dir = wireguard_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("création dossier: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(dir)
+}
+
 pub fn wireguard_active_path() -> PathBuf {
     wireguard_dir().join("fluxplay.conf")
 }
@@ -29,10 +41,9 @@ pub fn import_wireguard_profile(
     if !text.contains("[Interface]") {
         return Err("fichier invalide — section [Interface] manquante".into());
     }
-    let dir = wireguard_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("création dossier: {e}"))?;
     let dest = wireguard_active_path();
-    std::fs::write(&dest, bytes.as_slice()).map_err(|e| format!("écriture profil: {e}"))?;
+    ensure_wireguard_dir()?;
+    storage::write_private(&dest, bytes.as_slice()).map_err(|e| format!("écriture profil: {e}"))?;
 
     let name = source
         .file_name()
@@ -65,10 +76,9 @@ pub fn import_wireguard_text(
     if !text.contains("[Interface]") {
         return Err("profil invalide — section [Interface] manquante".into());
     }
-    let dir = wireguard_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("création dossier: {e}"))?;
     let dest = wireguard_active_path();
-    std::fs::write(&dest, text.as_bytes()).map_err(|e| format!("écriture profil: {e}"))?;
+    ensure_wireguard_dir()?;
+    storage::write_private(&dest, text.as_bytes()).map_err(|e| format!("écriture profil: {e}"))?;
 
     let mut out = net.clone();
     out.wireguard_profile_path = dest.display().to_string();

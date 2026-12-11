@@ -29,7 +29,7 @@ use tracing::{debug, info, trace, warn};
 
 pub use android_quality::{AndroidDeviceCaps, AndroidPresentMode, CompatTier, SoftBudget};
 pub use backend::{
-    detect_backends, BackendCaps, BackendId, BackendInfo, NativePlayer, PlayOptions, PlayerEvent,
+    detect_backends, BackendCaps, BackendId, BackendInfo, NativePlayer, PlayOptions,
     VideoRect,
 };
 pub use external::{
@@ -157,7 +157,7 @@ pub struct ProtocolSupport {
 }
 
 pub fn support_matrix() -> Vec<ProtocolSupport> {
-    let native = !detect_backends().is_empty();
+    let native = detect_backends().iter().any(|b| b.available);
     let decode_note = if cfg!(all(feature = "native-mpv", fluxplay_has_libmpv)) {
         "libmpv natif lié dans le binaire"
     } else if cfg!(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg)) {

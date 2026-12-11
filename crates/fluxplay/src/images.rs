@@ -86,7 +86,7 @@ impl ImageCache {
     pub fn get(&self, url: &str) -> Option<&Handle> {
         let h = self.handles.get(url);
         if h.is_some() {
-            trace!(target: "fluxplay::images", %url, "cache hit");
+            trace!(target: "fluxplay::images", url = %fluxplay_providers::redact_urls(url), "cache hit");
         }
         h
     }
@@ -161,7 +161,7 @@ impl ImageCache {
         if self.inflight.len() >= self.max_inflight {
             return RequestOutcome::Skip;
         }
-        trace!(url = %url_n, ?source_id, "image fetch enqueue");
+        trace!(url = %fluxplay_providers::redact_urls(&url_n), ?source_id, "image fetch enqueue");
         self.inflight.insert(url_n.clone());
         self.inflight_source.insert(url_n.clone(), source_id);
         RequestOutcome::Fetch {
@@ -200,7 +200,7 @@ impl ImageCache {
         let fresh = Handle::from_bytes(bytes.clone());
         self.handles.insert(url_n.clone(), fresh);
         self.promote(&url_n);
-        debug!(target: "fluxplay::images", %url_n, "poster GPU texture refreshed");
+        debug!(target: "fluxplay::images", url = %fluxplay_providers::redact_urls(&url_n), "poster GPU texture refreshed");
     }
 
     pub fn insert_ui_bytes(&mut self, url: String, bytes: Vec<u8>) {
@@ -212,11 +212,11 @@ impl ImageCache {
             self.host_circuit.remove(&host);
         }
         if bytes.len() < 64 || looks_like_html(&bytes) {
-            warn!(target: "fluxplay::images", %url, len = bytes.len(), "reject non-image bytes");
+            warn!(target: "fluxplay::images", url = %fluxplay_providers::redact_urls(&url), len = bytes.len(), "reject non-image bytes");
             self.insert_failed(url);
             return;
         }
-        debug!(target: "fluxplay::images", %url, len = bytes.len(), "insert handle");
+        debug!(target: "fluxplay::images", url = %fluxplay_providers::redact_urls(&url), len = bytes.len(), "insert handle");
         if self.handles.contains_key(&url) {
             self.handles.insert(url.clone(), Handle::from_bytes(bytes));
             self.promote(&url);
@@ -236,7 +236,7 @@ impl ImageCache {
     }
 
     pub fn mark_failed(&mut self, url: String) {
-        debug!(%url, "image mark failed (permanent)");
+        debug!(url = %fluxplay_providers::redact_urls(&url), "image mark failed (permanent)");
         self.inflight.remove(&url);
         self.inflight_source.remove(&url);
         self.soft_fail.remove(&url);
@@ -306,17 +306,20 @@ fn host_key(url: &str) -> Option<String> {
 fn shared_http() -> reqwest::Client {
     fluxplay_providers::app_http("IPTVSmartersPlayer", 15).unwrap_or_else(|e| {
         error!(error = %e, "image http client build failed — emergency default");
+        // Keep the ambient proxy policy (env / WG SOCKS): an emergency
+        // fallback must never silently bypass the configured network path.
         reqwest::Client::builder()
             .user_agent("IPTVSmartersPlayer")
             .timeout(std::time::Duration::from_secs(15))
             .connect_timeout(std::time::Duration::from_secs(6))
-            .no_proxy()
             .build()
-            .expect("image http client")
+            .unwrap_or_else(|_| reqwest::Client::new())
     })
 }
 
-/// Direct clearnet client (no SOCKS) — fallback when WireGuard cannot reach image CDNs.
+/// Direct clearnet client (no SOCKS). Only reached from `image_get` when a
+/// SOCKS route exists, fails connect-like, AND the user explicitly opted in
+/// via `FLUXPLAY_ALLOW_CLEARNET_IMAGES` — never a silent policy bypass.
 fn clearnet_image_http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
@@ -330,7 +333,7 @@ fn clearnet_image_http() -> reqwest::Client {
                 .pool_max_idle_per_host(4)
                 .no_proxy()
                 .build()
-                .expect("clearnet image http")
+                .unwrap_or_else(|_| reqwest::Client::new())
         })
         .clone()
 }
@@ -404,7 +407,7 @@ pub fn is_fetchable_image_url(url: &str) -> bool {
     // Workspace `image` crate has no SVG decoder — skip remote .svg logos.
     let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     if path.ends_with(".svg") || path.contains(".svg/") {
-        trace!(target: "fluxplay::images", %url, "reject svg logo url");
+        trace!(target: "fluxplay::images", url = %fluxplay_providers::redact_urls(url), "reject svg logo url");
         return false;
     }
     if let Some(rest) = url.split("/t/p/").nth(1) {
@@ -464,7 +467,7 @@ pub async fn fetch_image_bytes(
     if let Some(path) = disk_path_for(&url, source_id) {
         if let Ok(bytes) = std::fs::read(&path) {
             if bytes.len() >= 64 && !looks_like_html(&bytes) && bytes.len() <= MAX_IMAGE_BYTES {
-                trace!(%url, "fetch_image_bytes disk race hit");
+                trace!(url = %fluxplay_providers::redact_urls(&url), "fetch_image_bytes disk race hit");
                 return Ok((url, source_id, bytes));
             }
         }
@@ -486,7 +489,7 @@ pub async fn fetch_image_bytes(
         }
     }
     let t0 = Instant::now();
-    tracing::debug!(target: "fluxplay::net", method = "GET", kind = "image", url = %url, "net.request");
+    tracing::debug!(target: "fluxplay::net", method = "GET", kind = "image", url = %fluxplay_providers::redact_urls(&url), "net.request");
 
     let host = host_key(&url).unwrap_or_else(|| "?".into());
     let mut last_err = String::new();
@@ -521,14 +524,14 @@ pub async fn fetch_image_bytes(
             }
             // Permanent client errors — log once per host burst, then caller blacklists URL.
             if status.as_u16() >= 400 && status.as_u16() < 500 {
-                debug!(%url, status = %status, "image HTTP status");
+                debug!(url = %fluxplay_providers::redact_urls(&url), status = %status, "image HTTP status");
             } else {
                 warn_host_once(&host, "image HTTP status", &status.to_string());
             }
             return Err((url, format!("HTTP {status}")));
         }
         if resp.content_length().is_some_and(|n| n > MAX_IMAGE_BYTES as u64) {
-            warn!(%url, "image too large");
+            warn!(url = %fluxplay_providers::redact_urls(&url), "image too large");
             return Err((url, "image too large".into()));
         }
         // Read under the cap: a server lying about (or omitting) the length must not
@@ -558,7 +561,7 @@ pub async fn fetch_image_bytes(
             break;
         }
         if too_large {
-            warn!(%url, "image too large");
+            warn!(url = %fluxplay_providers::redact_urls(&url), "image too large");
             return Err((url, "image too large".into()));
         }
         if looks_like_html(&bytes) {
@@ -570,7 +573,7 @@ pub async fn fetch_image_bytes(
             }
             let _ = std::fs::write(&path, &bytes);
         }
-        trace!(%url, bytes = bytes.len(), "image fetched");
+        trace!(url = %fluxplay_providers::redact_urls(&url), bytes = bytes.len(), "image fetched");
         return Ok((url, source_id, bytes));
     }
     Err((url, last_err))

@@ -5,6 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Truthy env flag (`1`/`true`/`yes`); mere presence (e.g. `=0`) does not enable.
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    })
+}
+
 /// How libmpv presents video (Android Surface / soft, desktop GPU window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +65,8 @@ impl SoftBudget {
     ///
     /// Avoid `force_original_aspect_ratio` — media-kit libmpv on Android rejects it
     /// (`error setting option` / unsupported property). Prefer `W:-2` / `-2:H`.
+    /// Assumes the source aspect is close to the box aspect; when the source
+    /// dimensions are known use [`Self::vf_scale_for`], which fits both bounds.
     pub fn vf_scale(self) -> String {
         let w = self.max_w.max(2) & !1;
         let h = self.max_h.max(2) & !1;
@@ -66,6 +76,21 @@ impl SoftBudget {
         } else {
             format!("scale=-2:{h}")
         }
+    }
+
+    /// Soft downscale fitting a known source size inside this budget box
+    /// (even dims, aspect preserved, never upscales). Prefer over
+    /// [`Self::vf_scale`] whenever the decoded dimensions are available.
+    pub fn vf_scale_for(self, src_w: u32, src_h: u32) -> String {
+        if src_w == 0 || src_h == 0 {
+            return self.vf_scale();
+        }
+        let bw = self.max_w.max(2) as f32;
+        let bh = self.max_h.max(2) as f32;
+        let s = (bw / src_w as f32).min(bh / src_h as f32).min(1.0);
+        let w = (((src_w as f32 * s) as u32).max(2)) & !1;
+        let h = (((src_h as f32 * s) as u32).max(2)) & !1;
+        format!("scale={w}:{h}")
     }
 }
 
@@ -185,7 +210,7 @@ impl AndroidDeviceCaps {
     /// Soft RGBA max size — **fallback only** (Surface is HQ path). Cap ≤720p by
     /// default so demotion stays smooth; `FLUXPLAY_SOFT_UHD` raises to 1080p.
     pub fn max_soft_wh(&self) -> (u32, u32) {
-        let uhd = std::env::var_os("FLUXPLAY_SOFT_UHD").is_some();
+        let uhd = env_flag("FLUXPLAY_SOFT_UHD");
         let (mut w, mut h) = match self.compat_tier() {
             CompatTier::Ultra | CompatTier::High => {
                 if uhd {
@@ -225,12 +250,12 @@ impl AndroidDeviceCaps {
                 h = ((h as f32 * s).round() as u32).max(2);
             }
             // Soft RGBA into iced — fit into tier budget ∩ soft upload box, keep aspect.
-            let upload_cap_w = if std::env::var_os("FLUXPLAY_SOFT_UHD").is_some() {
+            let upload_cap_w = if env_flag("FLUXPLAY_SOFT_UHD") {
                 1920u32
             } else {
                 1280u32
             };
-            let upload_cap_h = if std::env::var_os("FLUXPLAY_SOFT_UHD").is_some() {
+            let upload_cap_h = if env_flag("FLUXPLAY_SOFT_UHD") {
                 1080u32
             } else {
                 720u32
@@ -264,8 +289,18 @@ impl AndroidDeviceCaps {
                 .any(|l| l.to_ascii_lowercase().contains("dolby"))
     }
 
+    /// Panel rate with the shared unknown default (60 Hz); `refresh_hz == 0`
+    /// means the Java snapshot did not report modes.
+    fn panel_hz_or_60(&self) -> u32 {
+        if self.refresh_hz >= 24 {
+            self.refresh_hz
+        } else {
+            60
+        }
+    }
+
     pub fn soft_video_hz_cap(&self) -> u32 {
-        let panel = self.refresh_hz.max(24);
+        let panel = self.panel_hz_or_60();
         // Soft SW render + iced upload. The atlas-reuse patch (no per-frame texture
         // create + no blocking GPU wait) lets Ultra/High track 60 fps content.
         let base = match self.compat_tier() {
@@ -285,7 +320,7 @@ impl AndroidDeviceCaps {
             CompatTier::Mid => 60,
             CompatTier::Low => 30,
         }
-        .min(self.refresh_hz.max(30))
+        .min(self.panel_hz_or_60())
         .min(120)
     }
 
@@ -344,11 +379,15 @@ impl AndroidDeviceCaps {
         let mut ladder = Vec::with_capacity(3);
         // SurfaceView + mediacodec_embed = zero-copy HQ (mpv-android). Soft ≤720p fallback.
         // Force soft-only: FLUXPLAY_ANDROID_PRESENT=soft.
-        let want_surface = self.mediacodec_video
-            || self.mediacodec_4k
-            || self.hdr_capable
-            || self.compat_tier() >= CompatTier::Mid
-            || self.cores >= 4;
+        // Surface first only when a surface is (or may yet be) ready: caps with a
+        // known non-zero size but `surface_ready == false` demote soft to first.
+        let surface_usable = self.surface_ready || self.surface_w == 0 || self.surface_h == 0;
+        let want_surface = surface_usable
+            && (self.mediacodec_video
+                || self.mediacodec_4k
+                || self.hdr_capable
+                || self.compat_tier() >= CompatTier::Mid
+                || self.cores >= 4);
         if want_surface {
             ladder.push(AndroidPresentMode::SurfaceEmbed);
         }

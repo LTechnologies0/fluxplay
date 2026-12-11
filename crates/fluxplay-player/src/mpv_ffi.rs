@@ -387,10 +387,6 @@ impl LibMpv {
         Some(s)
     }
 
-    pub fn get_property_f64(&self, name: &str) -> Option<f64> {
-        self.get_property_string(name)?.parse().ok()
-    }
-
     /// Fast typed read — no mpv heap-string round-trip (hot path: per-tick polls).
     pub fn get_property_double(&self, name: &str) -> Option<f64> {
         let c_name = CString::new(name).ok()?;

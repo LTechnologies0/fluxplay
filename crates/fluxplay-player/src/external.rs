@@ -597,6 +597,9 @@ fn dialect_args(d: Dialect, o: &ExternalLaunch<'_>) -> Vec<String> {
             if let Some(v) = title {
                 a.push(format!("{p}force-media-title={v}"));
             }
+            if let Some(ms) = o.cache_ms {
+                a.push(format!("{p}cache-secs={}", ms as f64 / 1000.0));
+            }
         }
         Dialect::Ffplay => {
             if let Some(v) = ua {

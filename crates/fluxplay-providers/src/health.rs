@@ -4,7 +4,7 @@ use fluxplay_core::Stopwatch;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
-use crate::{http_client, ProviderError, Result};
+use crate::{http_client, ProviderError, Result, MAX_EPG_BYTES};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortalHealth {
@@ -79,10 +79,14 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
     }
     let auth: serde_json::Value = auth_resp.json().await?;
     let ui = auth.get("user_info").cloned().unwrap_or_default();
-    let auth_ok = matches!(
-        ui.get("auth").and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64))),
-        Some(1)
-    );
+    let auth_ok = ui
+        .get("auth")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_i64().map(|i| i as u64))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        == Some(1);
     let status = ui
         .get("status")
         .and_then(|v| v.as_str())
@@ -246,7 +250,7 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
     let xml_url = with_query("xmltv.php", &[]);
     if let Ok(head) = client.head(&xml_url).send().await {
         if let Some(len) = head.content_length() {
-            if len > 8_000_000 {
+            if len > MAX_EPG_BYTES {
                 notes.push(format!(
                     "xmltv.php ≈ {:.0} Mo — trop gros; préférer get_short_epg / ne pas charger tout",
                     len as f64 / 1_000_000.0

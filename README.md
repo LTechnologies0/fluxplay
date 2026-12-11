@@ -49,7 +49,7 @@ Réglages → **Auto (libmpv → FFmpeg)**, HW decode, low-latency.
 | libmpv **statique** (`libmpv.a`) | `FLUXPLAY_STATIC_MPV=1 FLUXPLAY_REQUIRE_LIBMPV=1 cargo build -p fluxplay --release --features static-mpv` |
 | Déps statiques manquantes | `FLUXPLAY_MPV_STATIC_DEPS=ass:avcodec:avformat:avutil:...` |
 
-Features Cargo : `native-mpv`, `native-ffmpeg` (libav* → RGBA iced), `static-link`, `bundle-rpath`, `cli-player` (fallback `mpv`/`ffplay`).
+Features Cargo (crate `fluxplay`) : `native-player` (par défaut — active côté `fluxplay-player` : `native-mpv`, `native-ffmpeg` (libav* → RGBA iced), `cli-player` (fallback `mpv`/`ffplay`), `bundle-rpath`) et `static-mpv` (`static-link` : libmpv statique).
 
 `fluxplay-ffi` produit une **`staticlib`** pour Android/iOS (sans libmpv desktop — ExoPlayer/AVPlayer).
 
@@ -73,10 +73,10 @@ Features Cargo : `native-mpv`, `native-ffmpeg` (libav* → RGBA iced), `static-l
 ## Fonctions type IPTVnator
 
 - Sources M3U / Xtream / Stalker / XMLTV
-- Favoris ★, récents, EPG now/next sur les lignes
+- Favoris ★, EPG now/next sur les lignes
 - Catch-up M3U Plus (`catchup`, `catchup-source`, `catchup-days`)
 - User-Agent & referer par playlist
-- Auto-refresh sources
+- Sync manuelle des sources (bouton ↻) ; au démarrage, sync seulement si un profil activé a plus de 12 h
 
 ## CI
 
@@ -137,8 +137,8 @@ Chaque `update`/`view`/`Stopwatch` : `wall_ns`/`wall_ms`, `% CPU/cœur`, RSS. Le
 
 ## Catalogue local
 
-- SQLite : `~/.local/share/fluxplay/catalog.sqlite3` (live / VOD / séries)
-- Au démarrage : hydrate depuis la DB, puis sync Xtream **seulement si le cache a >12h**
+- SQLite : une base par profil — `~/.local/share/fluxplay/profiles/<uuid>/catalog.sqlite3` (live / VOD / séries)
+- Au démarrage : hydrate depuis la DB des profils **activés**, puis sync Xtream **seulement si un profil activé a plus de 12 h** sans sync complète
 - Recherche VOD/Séries = FTS5 locale (pas d’API portal)
 - Images : cache disque `~/.cache/fluxplay/images/` + LRU RAM (jusqu’à 768 handles)
 - Métadonnées : TVMaze + OMDb (`OMDB_API_KEY`), une seule fois (`meta_ok`)

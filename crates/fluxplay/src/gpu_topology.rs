@@ -81,17 +81,6 @@ impl GpuTopology {
         self.display.tier
     }
 
-    /// True when decode≠display → force `vaapi-copy` / `mediacodec-copy` / soft.
-    /// Hybrid multi-GPU is a desktop probe; Android is always single-SoC.
-    #[cfg(any(test, not(target_os = "android")))]
-    pub fn requires_copy_path(&self) -> bool {
-        // Two identical cards still sit on different render nodes: either difference
-        // means frames cross devices.
-        self.policy == GpuDecodePolicy::StrongDecodeCopy
-            || self.decode.render_node != self.display.render_node
-            || self.decode.name != self.display.name
-    }
-
     pub fn summary(&self) -> String {
         if self.devices.len() <= 1 {
             return format!("display/decode={}", self.display.label());

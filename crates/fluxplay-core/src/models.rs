@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, trace};
+use tracing::debug;
 use uuid::Uuid;
 
 use crate::protocol::StreamScheme;
@@ -1067,9 +1067,7 @@ pub struct AppSettings {
     pub theme: ThemeMode,
     #[serde(default)]
     pub accent: AccentPreset,
-    pub last_source_id: Option<Uuid>,
     pub volume: f32,
-    pub remember_position: bool,
     #[serde(default)]
     pub player_backend: PlayerBackendPref,
     /// System player for the "Système" backend (`""` = OS default / best installed).
@@ -1119,8 +1117,6 @@ pub struct AppSettings {
     pub tonemap_hdr: bool,
     #[serde(default)]
     pub favorites: Vec<String>,
-    #[serde(default)]
-    pub recent: Vec<RecentChannel>,
     /// OMDb API key (IMDb gateway). Env `OMDB_API_KEY` overrides when set.
     #[serde(default)]
     pub omdb_api_key: String,
@@ -1156,22 +1152,12 @@ fn default_demux_secs() -> f32 {
     8.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecentChannel {
-    pub channel_id: String,
-    pub name: String,
-    pub stream_url: String,
-    pub played_at: DateTime<Utc>,
-}
-
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
             accent: AccentPreset::Teal,
-            last_source_id: None,
             volume: 0.85,
-            remember_position: true,
             player_backend: PlayerBackendPref::Auto,
             external_player: String::new(),
             hwdec: true,
@@ -1191,7 +1177,6 @@ impl Default for AppSettings {
             night_mode: false,
             tonemap_hdr: true,
             favorites: Vec::new(),
-            recent: Vec::new(),
             omdb_api_key: String::new(),
             network: NetworkSettings::default(),
             gpu_choice: String::new(),
@@ -1216,21 +1201,6 @@ impl AppSettings {
 
     pub fn is_favorite(&self, channel_id: &str) -> bool {
         self.favorites.iter().any(|f| f == channel_id)
-    }
-
-    pub fn push_recent(&mut self, ch: &Channel) {
-        trace!(channel_id = %ch.id, name = %ch.name, "push_recent");
-        self.recent.retain(|r| r.channel_id != ch.id);
-        self.recent.insert(
-            0,
-            RecentChannel {
-                channel_id: ch.id.clone(),
-                name: ch.name.clone(),
-                stream_url: ch.stream_url.clone(),
-                played_at: Utc::now(),
-            },
-        );
-        self.recent.truncate(30);
     }
 }
 

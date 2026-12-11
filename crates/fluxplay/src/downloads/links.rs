@@ -100,8 +100,18 @@ impl Links {
         if let Some(url) = token.target.clone() {
             // Another connection renewed it meanwhile.
             drop(token);
-            let resp = build(client.get(url)).send().await?;
-            return Ok(Sent { resp, fresh: false });
+            let resp = build(client.get(url.clone())).send().await?;
+            let fresh = !resp.status().is_success();
+            if fresh {
+                // The just-renewed target already refuses: count this answer
+                // as the panel's, and drop the target so the next caller
+                // renews instead of reusing a dead token.
+                let mut token = server.token.lock().await;
+                if token.target.as_ref() == Some(&url) {
+                    token.target = None;
+                }
+            }
+            return Ok(Sent { resp, fresh });
         }
         if let Some(issued) = token.issued {
             token.contested = if issued.elapsed() < CONTESTED {

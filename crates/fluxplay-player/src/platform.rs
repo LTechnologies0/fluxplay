@@ -81,14 +81,15 @@ pub fn target_profile() -> TargetProfile {
                 Platform::MacOs => TargetProfile {
                     platform: Platform::MacOs,
                     ui_shell: "iced (desktop)",
-                    preferred_backends: &["mpv", "ffmpeg", "external"],
+                    // Native FFmpeg embed is Linux-only (see build.rs).
+                    preferred_backends: &["mpv", "external"],
                     hw_accel: "videotoolbox",
                     notes: "mpv + VideoToolbox; IINA/mpv as external fallback",
                 },
                 Platform::Windows => TargetProfile {
                     platform: Platform::Windows,
                     ui_shell: "iced (desktop)",
-                    preferred_backends: &["mpv", "ffmpeg", "external"],
+                    preferred_backends: &["mpv", "external"],
                     hw_accel: "d3d11va / dxva2",
                     notes: "mpv + D3D11VA; bundle libmpv in installer",
                 },

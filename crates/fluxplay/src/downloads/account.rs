@@ -41,6 +41,9 @@ const RETRY_NO_GAIN: Duration = Duration::from_secs(30);
 const RETRY_REFUSED: Duration = Duration::from_secs(30);
 /// Outside a trial, two refusals this close mean a slot is really gone.
 const REFUSALS_CLOSE: Duration = Duration::from_secs(60);
+/// How long a trial refused once stays suspect: a later single refusal then
+/// counts as the second one.
+const SUSPECT_MEMORY: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct Account {
     /// Source id, for logs; empty for a download without profile.
@@ -60,11 +63,9 @@ struct State {
     in_use: usize,
     /// Connections waiting for a slot: demand for one more.
     waiting: usize,
-    /// Most slots kept after a successful trial.
-    served: usize,
     refused_at: Option<(usize, Instant)>,
-    /// A trial at this count was refused once.
-    suspect: Option<usize>,
+    /// A trial at this count was refused once, and when.
+    suspect: Option<(usize, Instant)>,
     /// Last refusal outside a trial.
     last_refusal: Option<Instant>,
     hold_until: Option<Instant>,
@@ -72,8 +73,9 @@ struct State {
     hold_rate: u64,
     /// Trials in a row that brought nothing.
     no_gain: u32,
-    /// Account throughput (bytes/s) before the slot on trial was added.
-    trial: Option<u64>,
+    /// Throughput (bytes/s) before the slot on trial was added, and the cap
+    /// before that trial: an unsettled trial gives the slot back for real.
+    trial: Option<(u64, usize)>,
     last_probe: Option<(Instant, u64)>,
     /// Titles the account's downloads may fetch at once.
     streams_max: usize,
@@ -144,7 +146,6 @@ impl Account {
                 max,
                 in_use: 0,
                 waiting: 0,
-                served: 0,
                 refused_at: None,
                 suspect: None,
                 last_refusal: None,
@@ -230,11 +231,6 @@ impl Account {
         self.state().cap
     }
 
-    #[cfg(test)]
-    pub(crate) fn served(&self) -> usize {
-        self.state().served
-    }
-
     pub(crate) fn in_use(&self) -> usize {
         self.state().in_use
     }
@@ -253,9 +249,15 @@ impl Account {
                 let mut st = self.state();
                 if st.in_use < st.cap {
                     if st.in_use == 0 && st.waiting == 0 {
-                        // Idle since the last download: old throughput means nothing.
-                        st.trial = None;
+                        // Idle since the last download: old throughput means
+                        // nothing, and a trial nobody settled never earned its
+                        // slot — give it back for real.
+                        if let Some((_, cap_before)) = st.trial.take() {
+                            let ceiling = st.ceiling();
+                            st.cap = cap_before.clamp(1, ceiling.max(1));
+                        }
                         st.last_probe = None;
+                        st.suspect = None;
                     }
                     st.in_use += 1;
                     return Slot(Arc::clone(self));
@@ -274,20 +276,40 @@ impl Account {
     pub(crate) fn refused(&self) {
         let mut st = self.state();
         let now = Instant::now();
-        if st.trial.take().is_some() && st.suspect != Some(st.cap) {
-            st.suspect = Some(st.cap);
-            st.cap = st.cap.saturating_sub(1).max(1);
-            st.hold_until = Some(now + RETRY_REFUSED);
-            st.hold_rate = 0;
-            tracing::info!(account = %self.key, cap = st.cap, "downloads: extra connection refused once");
-        } else if st.suspect == Some(st.cap) {
+        if st
+            .suspect
+            .is_some_and(|(_, at)| now.duration_since(at) >= SUSPECT_MEMORY)
+        {
             st.suspect = None;
-            let n = st.refused_at.map_or(st.cap, |(m, _)| m.min(st.cap));
-            st.refused_at = Some((n, now));
-            st.served = st.served.min(n.saturating_sub(1));
-            st.cap = cap_below_refusal(n);
-            tracing::info!(account = %self.key, refused_at = n, cap = st.cap, "downloads: panel limit found");
-        } else if st
+        }
+        if let Some((_, cap_before)) = st.trial.take() {
+            if st.suspect.is_some_and(|(n, _)| n == st.cap) {
+                // Refused twice at the same count: the panel's limit.
+                st.suspect = None;
+                let n = st.refused_at.map_or(st.cap, |(m, _)| m.min(st.cap));
+                st.refused_at = Some((n, now));
+                st.cap = cap_below_refusal(n);
+                tracing::info!(account = %self.key, refused_at = n, cap = st.cap, "downloads: panel limit found");
+            } else {
+                let refused_count = st.cap;
+                st.suspect = Some((refused_count, now));
+                st.cap = cap_before.max(1);
+                st.hold_until = Some(now + RETRY_REFUSED);
+                st.hold_rate = 0;
+                tracing::info!(account = %self.key, cap = st.cap, "downloads: extra connection refused once");
+            }
+            return;
+        }
+        if st
+            .suspect
+            .is_some_and(|(_, at)| now.duration_since(at) < REFUSALS_CLOSE)
+        {
+            // Companion refusal from the same burst, launched before the
+            // trial refusal landed: not a second episode, and it must not
+            // overwrite the trial hold.
+            return;
+        }
+        if st
             .last_refusal
             .replace(now)
             .is_some_and(|t| now.duration_since(t) < REFUSALS_CLOSE)
@@ -318,17 +340,23 @@ impl Account {
         let rate = (bytes.saturating_sub(b0) as f64 / dt.as_secs_f64()) as u64;
         st.last_probe = Some((now, bytes));
 
-        if let Some(before) = st.trial.take() {
-            let per_slot = before / (st.cap.saturating_sub(1).max(1) as u64);
+        if let Some((before, cap_before)) = st.trial.take() {
+            let refused_count = cap_before + 1;
+            let per_slot = before / (cap_before.max(1) as u64);
             if rate >= before + per_slot / 2 {
-                st.served = st.served.max(st.cap);
                 st.no_gain = 0;
-                if st.suspect.is_some_and(|n| n <= st.cap) {
+                if st.suspect.is_some_and(|(n, _)| n <= st.cap) {
                     st.suspect = None;
                 }
                 tracing::info!(account = %self.key, cap = st.cap, rate, before, "downloads: extra connection kept");
             } else {
-                st.cap = st.cap.saturating_sub(1).max(1);
+                let ceiling = st.ceiling();
+                st.cap = cap_before.clamp(1, ceiling.max(1));
+                if st.suspect.is_some_and(|(n, _)| n == refused_count) {
+                    // The trial connected this time: the old refusal did not
+                    // reproduce, so it no longer counts as the first of a pair.
+                    st.suspect = None;
+                }
                 let wait = RETRY_NO_GAIN.saturating_mul(1 << st.no_gain.min(4)).min(PROBE_HOLD);
                 st.no_gain += 1;
                 st.hold_until = Some(now + wait);
@@ -351,7 +379,7 @@ impl Account {
             return;
         }
         if st.cap < ceiling && st.in_use >= st.cap && st.waiting > 0 && rate > 0 {
-            st.trial = Some(rate);
+            st.trial = Some((rate, st.cap));
             st.cap += 1;
             tracing::info!(account = %self.key, cap = st.cap, rate, "downloads: trying one more connection");
             drop(st);
@@ -404,7 +432,7 @@ mod tests {
 
     fn trial_at(a: &Account, cap: usize) {
         let mut st = a.state();
-        st.trial = Some(1000);
+        st.trial = Some((1000, cap.saturating_sub(1)));
         st.cap = cap;
         st.hold_until = None;
     }
@@ -424,14 +452,39 @@ mod tests {
     #[test]
     fn refusal_during_a_trial_sets_the_ceiling() {
         let a = Account::detached(4, 8);
-        a.state().served = 4;
         trial_at(&a, 5);
         a.refused();
         trial_at(&a, 5);
         a.refused();
         assert_eq!(a.ceiling(), 3, "refused the 5th: 4 work, one kept for playback");
         assert_eq!(a.cap(), 3);
-        assert_eq!(a.served(), 4);
+    }
+
+    #[test]
+    fn burst_companions_do_not_count_twice() {
+        let a = Account::detached(4, 8);
+        trial_at(&a, 5);
+        a.refused();
+        assert_eq!(a.cap(), 4);
+        // Refusals already in flight when the first one landed.
+        a.refused();
+        a.refused();
+        assert_eq!(a.cap(), 4, "same burst: no second decrement");
+        assert_eq!(a.ceiling(), 8, "same burst: no ceiling learned");
+        let hold = a.state().hold_until.unwrap() - Instant::now();
+        assert!(hold <= RETRY_REFUSED && hold > RETRY_REFUSED / 2, "trial hold not overwritten");
+    }
+
+    #[tokio::test]
+    async fn unsettled_trial_slot_is_given_back_when_idle() {
+        let a = Account::detached(2, 8);
+        {
+            let mut st = a.state();
+            st.cap = 3;
+            st.trial = Some((1000, 2));
+        }
+        let _slot = a.acquire().await;
+        assert_eq!(a.cap(), 2, "unverified extra slot reverted on idle acquire");
     }
 
     #[test]
@@ -453,7 +506,7 @@ mod tests {
             st.cap = 2;
             st.in_use = 2;
             st.waiting = 1;
-            st.trial = Some(8_000_000);
+            st.trial = Some((8_000_000, 1));
             st.last_probe = Some((Instant::now() - Duration::from_secs(1), 0));
         }
         a.add_bytes(8_100_000);

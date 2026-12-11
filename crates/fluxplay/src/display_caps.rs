@@ -113,10 +113,6 @@ impl DisplayCaps {
         period_ms(self.gui_hz)
     }
 
-    pub fn video_period_ms(&self) -> u64 {
-        period_ms(self.video_hz)
-    }
-
     pub fn summary_line(&self) -> String {
         let res = if self.probe.monitor_w > 0 && self.probe.monitor_h > 0 {
             format!("{}×{} ", self.probe.monitor_w, self.probe.monitor_h)
@@ -1016,7 +1012,6 @@ eDP-1 "BOE 0x0A1C"
         assert!(topo.is_hybrid());
         assert_eq!(topo.display.tier, GpuTier::Integrated);
         assert_eq!(topo.decode.tier, GpuTier::Integrated);
-        assert!(!topo.requires_copy_path());
     }
 
     #[test]

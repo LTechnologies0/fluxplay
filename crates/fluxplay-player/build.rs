@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(fluxplay_has_libmpv)");
     println!("cargo:rustc-check-cfg=cfg(fluxplay_has_ffmpeg)");
+    println!("cargo:rustc-check-cfg=cfg(fluxplay_static_libmpv)");
 
     let target = env::var("TARGET").unwrap_or_default();
     let is_android = target.contains("android");
@@ -85,6 +86,7 @@ fn setup_libmpv() {
 
     let static_archive = lib_dir.join("libmpv.a");
     if want_static && static_archive.is_file() {
+        println!("cargo:rustc-cfg=fluxplay_static_libmpv");
         println!("cargo:rustc-link-lib=static=mpv");
         println!(
             "cargo:warning=linking static libmpv ({})",
@@ -158,11 +160,25 @@ fn setup_ffmpeg() {
         .as_ref()
         .and_then(|d| ffmpeg_link_specs(d));
 
-    if !header_ok || link_specs.is_none() {
-        let msg = format!(
-            "FFmpeg not found (include={include_dir:?}, lib={lib_dir:?}). \
-             Native embed disabled — install ffmpeg-devel / ffmpeg-libs, or set FFMPEG_*."
-        );
+    // Headers and libraries must agree on ABI majors (e.g. libavcodec 62):
+    // the C embed compiles against the headers but links the libraries.
+    let abi_ok = match (&include_dir, &lib_dir, &link_specs) {
+        (Some(inc), Some(lib), Some(specs)) => ffmpeg_abi_ok(Path::new(inc), Path::new(lib), specs),
+        _ => false,
+    };
+
+    if !header_ok || link_specs.is_none() || !abi_ok {
+        let msg = if header_ok && link_specs.is_some() && !abi_ok {
+            format!(
+                "FFmpeg header/library ABI mismatch (include={include_dir:?}, lib={lib_dir:?}). \
+                 Native embed disabled — point FFMPEG_INCLUDE_DIR / FFMPEG_LIB_DIR at one FFmpeg."
+            )
+        } else {
+            format!(
+                "FFmpeg not found (include={include_dir:?}, lib={lib_dir:?}). \
+                 Native embed disabled — install ffmpeg-devel / ffmpeg-libs, or set FFMPEG_*."
+            )
+        };
         if require {
             panic!("{msg}");
         }
@@ -370,6 +386,69 @@ fn ffmpeg_headers_ok(inc: &Path) -> bool {
         && inc.join("libavutil").join("avconfig.h").is_file()
 }
 
+/// `LIBAVCODEC_VERSION_MAJOR` & friends from `<stem>/version.h` (FFmpeg 8
+/// moved some to `version_major.h`).
+fn ffmpeg_header_major(inc: &Path, stem: &str, macro_name: &str) -> Option<u32> {
+    for file in ["version.h", "version_major.h"] {
+        let Ok(text) = std::fs::read_to_string(inc.join(stem).join(file)) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("#define").and_then(|r| r.trim_start().strip_prefix(macro_name)) {
+                if rest.starts_with(char::is_whitespace) {
+                    return rest.split_whitespace().next()?.parse().ok();
+                }
+            }
+        }
+    }
+    None
+}
+
+/// ABI major carried by a link spec: the `.so.N` suffix, or the symlink target
+/// behind an unversioned `lib<short>.so`.
+fn ffmpeg_lib_major(lib_dir: &Path, short: &str, spec: &str) -> Option<u32> {
+    let parse = |name: &str| -> Option<u32> {
+        name.strip_prefix(&format!("lib{short}.so."))
+            .and_then(|s| s.split('.').next())
+            .and_then(|s| s.parse().ok())
+    };
+    if let Some(m) = parse(spec) {
+        return Some(m);
+    }
+    let target = std::fs::read_link(lib_dir.join(format!("lib{short}.so"))).ok()?;
+    parse(&target.file_name()?.to_string_lossy())
+}
+
+/// Every component whose major can be read on both sides must agree.
+fn ffmpeg_abi_ok(inc: &Path, lib_dir: &Path, specs: &[String]) -> bool {
+    const COMPONENTS: &[(&str, &str, &str)] = &[
+        ("avcodec", "libavcodec", "LIBAVCODEC_VERSION_MAJOR"),
+        ("avformat", "libavformat", "LIBAVFORMAT_VERSION_MAJOR"),
+        ("avutil", "libavutil", "LIBAVUTIL_VERSION_MAJOR"),
+        ("swscale", "libswscale", "LIBSWSCALE_VERSION_MAJOR"),
+        ("swresample", "libswresample", "LIBSWRESAMPLE_VERSION_MAJOR"),
+    ];
+    for &(short, stem, macro_name) in COMPONENTS {
+        let Some(spec) = specs
+            .iter()
+            .find(|s| s.as_str() == short || s.starts_with(&format!("lib{short}.so.")))
+        else {
+            continue;
+        };
+        let (Some(header), Some(lib)) = (
+            ffmpeg_header_major(inc, stem, macro_name),
+            ffmpeg_lib_major(lib_dir, short, spec),
+        ) else {
+            continue;
+        };
+        if header != lib {
+            return false;
+        }
+    }
+    true
+}
+
 fn discover_ffmpeg_lib_dir() -> Option<PathBuf> {
     if let Ok(d) = env::var("FFMPEG_LIB_DIR") {
         return Some(PathBuf::from(d));
@@ -433,11 +512,8 @@ fn ffmpeg_link_specs(lib_dir: &Path) -> Option<Vec<String>> {
             }
             best
         });
-        if let Some(soname) = versioned {
-            out.push(soname);
-        } else {
-            return None;
-        }
+        let soname = versioned?;
+        out.push(soname);
     }
     Some(out)
 }

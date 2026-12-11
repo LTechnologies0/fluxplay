@@ -222,12 +222,14 @@ impl StalkerClient {
                 .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
             match total {
                 Some(t) if arr.len() as u64 >= t => break,
-                None => break,
+                // No total_items: keep paging until an empty page (or MAX_PAGES).
+                // Breaking here would truncate multi-page portals to page 1.
                 _ => {}
             }
         }
 
         let mut channels = Vec::new();
+        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for item in arr {
             let name = item
                 .get("name")
@@ -240,6 +242,10 @@ impl StalkerClient {
                 .map(str::to_string)
                 .or_else(|| item.get("id").and_then(|v| v.as_u64()).map(|n| n.to_string()))
                 .unwrap_or_else(|| format!("stalker-{}", channels.len()));
+            // A portal that ignores `p` repeats page 1: never emit a channel twice.
+            if !seen_ids.insert(id.clone()) {
+                continue;
+            }
             let cmd = item
                 .get("cmd")
                 .and_then(|v| v.as_str())

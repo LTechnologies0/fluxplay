@@ -58,22 +58,13 @@ impl CatalogDb {
                 warn!(%id, error = %e, "catalog open source failed");
             }
         }
-        // Also open any profile dirs present on disk (imported profiles).
-        let profiles = crate::storage::profiles_dir();
-        if let Ok(entries) = std::fs::read_dir(&profiles) {
-            for ent in entries.flatten() {
-                let name = ent.file_name();
-                let Some(s) = name.to_str() else { continue };
-                let Ok(id) = Uuid::parse_str(s) else { continue };
-                if db.conns.contains_key(&id) {
-                    continue;
-                }
-                if let Err(e) = db.ensure_source(id) {
-                    warn!(%id, error = %e, "catalog open disk profile failed");
-                }
-            }
-        }
+        // Only the requested profiles: folders left on disk by disabled or
+        // half-imported profiles must not poison counts or sync freshness.
         info!(profiles = db.conns.len(), "catalog db open (per-profile)");
+        if !source_ids.is_empty() && db.conns.is_empty() {
+            warn!("catalog db open failed for every requested profile");
+            return None;
+        }
         Some(db)
     }
 
@@ -154,17 +145,18 @@ impl CatalogDb {
         }
     }
 
-    /// True when every open profile is warm enough to skip portal re-sync.
-    pub fn is_sync_fresh(&self) -> bool {
-        if self.conns.is_empty() {
+    /// True when every enabled profile is warm enough to skip portal re-sync.
+    /// Disabled/on-disk-only profiles never block freshness.
+    pub fn is_sync_fresh(&self, enabled_ids: &[Uuid]) -> bool {
+        if enabled_ids.is_empty() {
             return false;
         }
-        let (ch, vod, series) = self.counts();
+        let (ch, vod, series) = self.counts_for(enabled_ids);
         if ch + vod + series == 0 {
             debug!("catalog sync not fresh — empty");
             return false;
         }
-        for id in self.source_ids() {
+        for &id in enabled_ids {
             let Some(ts) = self.last_full_sync_secs(id) else {
                 debug!(%id, "catalog sync not fresh — no last_full_sync");
                 return false;
@@ -245,13 +237,8 @@ impl CatalogDb {
         }
 
         let merged = part;
-        let total_rows = (merged.categories.len()
-            + merged.channels.len()
-            + merged.vod.len()
-            + merged.series.len()) as u64;
-        if let Some(p) = progress {
-            p.reset(total_rows.max(1));
-        }
+        // Callers own the shared progress total (multi-source ingest resets
+        // it once with the sum of every source); never reset it per source.
 
         let conn = self.conn(source_id)?;
         let tx = conn.unchecked_transaction()?;
@@ -398,21 +385,15 @@ impl CatalogDb {
             params![sid],
         )?;
 
-        // Checksum only after full successful commit — all-or-nothing per source.
+        // Checksum + FTS rebuild inside the same transaction: either the
+        // whole source lands (rows, checksum, indexes) or none of it does,
+        // so a failure can never leave a "fresh" checksum over stale search.
+        Self::meta_set_conn(&tx, &key, &checksum)?;
+        tx.execute_batch(
+            "INSERT INTO vod_fts(vod_fts) VALUES('rebuild');
+             INSERT INTO series_fts(series_fts) VALUES('rebuild');",
+        )?;
         tx.commit()?;
-
-        if let Ok(conn) = self.conn(source_id) {
-            let _ = Self::meta_set_conn(conn, &key, &checksum);
-            let _ = conn.execute_batch(
-                "INSERT INTO vod_fts(vod_fts) VALUES('rebuild');
-                 INSERT INTO series_fts(series_fts) VALUES('rebuild');",
-            );
-        }
-
-        if let Some(p) = progress {
-            let (d, t) = p.snapshot();
-            p.set_done(t.max(d));
-        }
 
         info!(
             %source_id,
@@ -574,11 +555,28 @@ impl CatalogDb {
     }
 
     /// One catalog row. `table` is `vod`, `series`, or `channels`.
-    pub fn payload_by_id(&self, table: &str, id: &str) -> Option<String> {
+    /// With `source_id` the row is resolved in that profile only (the same
+    /// content id commonly exists on several panels); without, first hit wins.
+    pub fn payload_by_id(
+        &self,
+        table: &str,
+        source_id: Option<Uuid>,
+        id: &str,
+    ) -> Option<String> {
         let table = match table {
             "vod" | "series" | "channels" => table,
             _ => return None,
         };
+        if let Some(source_id) = source_id {
+            let conn = self.conns.get(&source_id)?;
+            return conn
+                .query_row(
+                    &format!("SELECT payload FROM {table} WHERE source_id = ?1 AND id = ?2 LIMIT 1"),
+                    params![source_id.to_string(), id],
+                    |row| row.get(0),
+                )
+                .ok();
+        }
         let sql = format!("SELECT payload FROM {table} WHERE id = ?1 LIMIT 1");
         for conn in self.conns.values() {
             let raw: rusqlite::Result<String> =
@@ -588,37 +586,6 @@ impl CatalogDb {
             }
         }
         None
-    }
-
-    /// A window of payloads. `offset` is the row to start at, `limit` the page size.
-    pub fn page_payloads(&self, table: &str, offset: usize, limit: usize) -> Vec<String> {
-        let table = match table {
-            "vod" | "series" | "channels" | "epg" => table,
-            _ => return Vec::new(),
-        };
-        let sql = format!("SELECT payload FROM {table} LIMIT ?1 OFFSET ?2");
-        let mut out = Vec::new();
-        for conn in self.conns.values() {
-            if out.len() >= limit {
-                break;
-            }
-            let Ok(mut stmt) = conn.prepare(&sql) else {
-                continue;
-            };
-            let Ok(rows) = stmt.query_map(
-                rusqlite::params![limit as i64, offset as i64],
-                |row| row.get::<_, String>(0),
-            ) else {
-                continue;
-            };
-            for raw in rows.flatten() {
-                out.push(raw);
-                if out.len() >= limit {
-                    break;
-                }
-            }
-        }
-        out
     }
 
     pub fn load_bundle(&self) -> rusqlite::Result<PlaylistBundle> {
@@ -835,7 +802,13 @@ impl CatalogDb {
         category_id: Option<&str>,
         limit: usize,
     ) -> Vec<String> {
-        let q = format!("%{}%", query.trim().to_ascii_lowercase());
+        let escaped = query
+            .trim()
+            .to_ascii_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let q = format!("%{escaped}%");
         let mut out = Vec::new();
         for conn in self.conns.values() {
             if out.len() >= limit {
@@ -845,7 +818,7 @@ impl CatalogDb {
             let ids = match category_id {
                 Some(cid) => {
                     let sql = format!(
-                        "SELECT id FROM {table} WHERE lower(name) LIKE ?1 AND category_id = ?2 LIMIT ?3"
+                        "SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' AND category_id = ?2 LIMIT ?3"
                     );
                     let Ok(mut stmt) = conn.prepare(&sql) else {
                         continue;
@@ -863,7 +836,7 @@ impl CatalogDb {
                 }
                 None => {
                     let sql =
-                        format!("SELECT id FROM {table} WHERE lower(name) LIKE ?1 LIMIT ?2");
+                        format!("SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' LIMIT ?2");
                     let Ok(mut stmt) = conn.prepare(&sql) else {
                         continue;
                     };
@@ -884,178 +857,63 @@ impl CatalogDb {
         out
     }
 
-    // Column-per-arg mirrors the DB schema; a params struct would duplicate the row type.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_vod_meta(
-        &self,
-        source_id: Uuid,
-        id: &str,
-        year: Option<&str>,
-        genre: Option<&str>,
-        plot: Option<&str>,
-        poster: Option<&str>,
-        rating: Option<&str>,
-        imdb_id: Option<&str>,
-    ) -> rusqlite::Result<()> {
-        let sid = source_id.to_string();
-        let Ok(conn) = self.conn(source_id) else {
-            return Ok(());
-        };
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT payload FROM vod WHERE source_id = ?1 AND id = ?2",
-                params![sid, id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(raw) = raw else {
-            return Ok(());
-        };
-        let mut item: VodItem = serde_json::from_str(&raw).unwrap_or_else(|_| VodItem {
-            id: id.to_string(),
-            name: String::new(),
-            stream_url: String::new(),
-            poster: None,
-            plot: None,
-            year: None,
-            rating: None,
-            genre: None,
-            imdb_id: None,
-            actors: None,
-            director: None,
-            writer: None,
-            runtime: None,
-            rated: None,
-            awards: None,
-            language: None,
-            country: None,
-            category_id: None,
-            source_id: Some(source_id),
-        });
-        if year.is_some() {
-            item.year = year.map(str::to_string);
-        }
-        if genre.is_some() {
-            item.genre = genre.map(str::to_string);
-        }
-        if plot.is_some() {
-            item.plot = plot.map(str::to_string);
-        }
-        if poster.is_some() {
-            item.poster = poster.map(str::to_string);
-        }
-        if rating.is_some() {
-            item.rating = rating.map(str::to_string);
-        }
-        if imdb_id.is_some() {
-            item.imdb_id = imdb_id.map(str::to_string);
-        }
-        self.persist_vod(&item)
-    }
-
     /// Write full VOD JSON payload (credits, ratings, IMDb id, …).
     pub fn persist_vod(&self, item: &VodItem) -> rusqlite::Result<()> {
-        let Some(source_id) = item.source_id else {
-            return Ok(());
-        };
+        let source_id = item.source_id.ok_or(rusqlite::Error::InvalidQuery)?;
         let sid = source_id.to_string();
         let payload = serde_json::to_string(item).unwrap_or_default();
-        let Ok(conn) = self.conn(source_id) else {
-            return Ok(());
-        };
-        conn.execute(
+        let conn = self.conn(source_id)?;
+        let n = conn.execute(
             "UPDATE vod SET payload = ?1, year = ?2, genre = ?3, meta_ok = 1
              WHERE source_id = ?4 AND id = ?5",
             params![payload, item.year, item.genre, sid, item.id],
         )?;
+        if n == 0 {
+            warn!(%source_id, id = %item.id, "persist_vod: no such row");
+        }
         Ok(())
     }
 
-    // Column-per-arg mirrors the DB schema; a params struct would duplicate the row type.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_series_meta(
-        &self,
-        source_id: Uuid,
-        id: &str,
-        year: Option<&str>,
-        genre: Option<&str>,
-        plot: Option<&str>,
-        cover: Option<&str>,
-        rating: Option<&str>,
-        imdb_id: Option<&str>,
-    ) -> rusqlite::Result<()> {
-        let sid = source_id.to_string();
-        let Ok(conn) = self.conn(source_id) else {
-            return Ok(());
-        };
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT payload FROM series WHERE source_id = ?1 AND id = ?2",
-                params![sid, id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(raw) = raw else {
-            return Ok(());
-        };
-        let mut item: SeriesItem = serde_json::from_str(&raw).unwrap_or_else(|_| SeriesItem {
-            id: id.to_string(),
-            name: String::new(),
-            cover: None,
-            banner: None,
-            plot: None,
-            year: None,
-            rating: None,
-            genre: None,
-            imdb_id: None,
-            actors: None,
-            director: None,
-            writer: None,
-            runtime: None,
-            rated: None,
-            awards: None,
-            language: None,
-            country: None,
-            seasons: Vec::new(),
-            source_id: Some(source_id),
-            category_id: None,
-        });
-        if year.is_some() {
-            item.year = year.map(str::to_string);
-        }
-        if genre.is_some() {
-            item.genre = genre.map(str::to_string);
-        }
-        if plot.is_some() {
-            item.plot = plot.map(str::to_string);
-        }
-        if cover.is_some() {
-            item.cover = cover.map(str::to_string);
-        }
-        if rating.is_some() {
-            item.rating = rating.map(str::to_string);
-        }
-        if imdb_id.is_some() {
-            item.imdb_id = imdb_id.map(str::to_string);
-        }
-        self.persist_series(&item)
-    }
-
     /// Write full series JSON payload (credits, seasons, IMDb id, …).
+    /// Season-safe: callers holding the season-cleared catalog copy enrich
+    /// meta only — an empty `seasons` carries over the stored episode tree
+    /// instead of wiping it.
     pub fn persist_series(&self, item: &SeriesItem) -> rusqlite::Result<()> {
-        let Some(source_id) = item.source_id else {
-            return Ok(());
-        };
+        let source_id = item.source_id.ok_or(rusqlite::Error::InvalidQuery)?;
         let sid = source_id.to_string();
-        let payload = serde_json::to_string(item).unwrap_or_default();
-        let Ok(conn) = self.conn(source_id) else {
-            return Ok(());
+        let conn = self.conn(source_id)?;
+        let mut carried: SeriesItem;
+        let effective = if item.seasons.is_empty() {
+            let stored: Option<String> = conn
+                .query_row(
+                    "SELECT payload FROM series WHERE source_id = ?1 AND id = ?2",
+                    params![sid, item.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match stored
+                .and_then(|raw| serde_json::from_str::<SeriesItem>(&raw).ok())
+                .filter(|old| !old.seasons.is_empty())
+            {
+                Some(old) => {
+                    carried = item.clone();
+                    carried.seasons = old.seasons;
+                    &carried
+                }
+                None => item,
+            }
+        } else {
+            item
         };
-        conn.execute(
+        let payload = serde_json::to_string(effective).unwrap_or_default();
+        let n = conn.execute(
             "UPDATE series SET payload = ?1, year = ?2, genre = ?3, meta_ok = 1
              WHERE source_id = ?4 AND id = ?5",
-            params![payload, item.year, item.genre, sid, item.id],
+            params![payload, effective.year, effective.genre, sid, effective.id],
         )?;
+        if n == 0 {
+            warn!(%source_id, id = %item.id, "persist_series: no such row");
+        }
         Ok(())
     }
 
@@ -1135,7 +993,7 @@ impl CatalogDb {
     }
 
     pub fn translation_put(&self, cache_key: &str, text: &str, source_lang: Option<&str>) {
-        if let Some(conn) = self.conns.values().next() {
+        for conn in self.conns.values() {
             let _ = conn.execute(
                 "INSERT INTO translations (cache_key, text, source_lang, fetched_at)
                  VALUES (?1, ?2, ?3, ?4)
@@ -1166,10 +1024,19 @@ impl CatalogDb {
     }
 
     pub fn counts(&self) -> (usize, usize, usize) {
+        self.counts_for(&self.source_ids())
+    }
+
+    /// Rows of these profiles only (disabled profiles opened alongside stay
+    /// out of the numbers).
+    pub fn counts_for(&self, ids: &[Uuid]) -> (usize, usize, usize) {
         let mut ch = 0usize;
         let mut vod = 0usize;
         let mut series = 0usize;
-        for conn in self.conns.values() {
+        for &id in ids {
+            let Some(conn) = self.conns.get(&id) else {
+                continue;
+            };
             ch += conn
                 .query_row("SELECT COUNT(*) FROM channels", [], |r| r.get::<_, i64>(0))
                 .unwrap_or(0) as usize;
@@ -1389,8 +1256,10 @@ fn copy_source_rows(dst: &Connection, legacy_path: &Path, source_id: Uuid) -> ru
                     COALESCE(meta_ok, 0) FROM legacy.series WHERE source_id = ?1",
         ),
     ];
+    let mut ok = true;
     for (table, sql) in copies {
         if let Err(e) = dst.execute(sql, params![sid]) {
+            ok = false;
             warn!(%table, error = %e, "migrate named-column copy failed");
         }
     }
@@ -1418,7 +1287,11 @@ fn copy_source_rows(dst: &Connection, legacy_path: &Path, source_id: Uuid) -> ru
         }
     }
     let _ = dst.execute_batch("DETACH DATABASE legacy");
-    Ok(())
+    if ok {
+        Ok(())
+    } else {
+        Err(rusqlite::Error::InvalidQuery)
+    }
 }
 
 fn relocate_profile_images(dst: &Connection, source_id: Uuid) {
@@ -1447,6 +1320,15 @@ fn relocate_profile_images(dst: &Connection, source_id: Uuid) {
             params![to_s, p],
         );
     }
+}
+
+fn source_table_count(conn: &Connection, table: &str, source_id: Uuid) -> i64 {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM {table} WHERE source_id = ?1"),
+        params![source_id.to_string()],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
 }
 
 /// One-shot: split legacy global catalog.sqlite3 into profiles/{uuid}/catalog.sqlite3.
@@ -1480,10 +1362,24 @@ fn migrate_legacy_catalog(known_ids: &[Uuid]) {
         }
     }
 
+    let mut complete = true;
     for id in &ids {
         let path = crate::storage::profile_catalog_path(*id);
         if path.is_file() {
-            // May still be incomplete (schema mismatch on first migrate) — repair later.
+            // May still be incomplete (schema mismatch on first migrate) —
+            // repair later, and keep the legacy DB unarchived until whole.
+            if let Ok(dst) = Connection::open(&path) {
+                let _ = migrate_schema(&dst);
+                for table in ["channels", "vod", "series", "categories"] {
+                    if source_table_count(&src, table, *id) > 0
+                        && source_table_count(&dst, table, *id) == 0
+                    {
+                        complete = false;
+                    }
+                }
+            } else {
+                complete = false;
+            }
             continue;
         }
         if let Some(parent) = path.parent() {
@@ -1491,12 +1387,15 @@ fn migrate_legacy_catalog(known_ids: &[Uuid]) {
         }
         let _ = std::fs::create_dir_all(crate::storage::profile_images_dir(*id));
         let Ok(dst) = Connection::open(&path) else {
+            complete = false;
             continue;
         };
         if migrate_schema(&dst).is_err() {
+            complete = false;
             continue;
         }
         if let Err(e) = copy_source_rows(&dst, &legacy, *id) {
+            complete = false;
             warn!(%id, error = %e, "migrate profile copy failed");
             continue;
         }
@@ -1504,6 +1403,10 @@ fn migrate_legacy_catalog(known_ids: &[Uuid]) {
         info!(%id, "migrated profile catalog");
     }
 
+    if !complete {
+        warn!("legacy catalog not archived — profile copies incomplete, will retry");
+        return;
+    }
     let bak = legacy.with_extension("sqlite3.migrated.bak");
     match std::fs::rename(&legacy, &bak) {
         Ok(()) => info!(path = %bak.display(), "legacy catalog archived"),
@@ -1520,7 +1423,12 @@ fn repair_incomplete_profiles(known_ids: &[Uuid]) {
         return;
     };
     let mut ids: Vec<Uuid> = known_ids.to_vec();
-    if let Ok(mut stmt) = src.prepare("SELECT DISTINCT source_id FROM channels") {
+    if let Ok(mut stmt) = src.prepare(
+        "SELECT DISTINCT source_id FROM channels
+         UNION SELECT DISTINCT source_id FROM vod
+         UNION SELECT DISTINCT source_id FROM series
+         UNION SELECT DISTINCT source_id FROM categories",
+    ) {
         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
             for s in rows.flatten() {
                 if let Ok(id) = Uuid::parse_str(&s) {
@@ -1542,35 +1450,29 @@ fn repair_incomplete_profiles(known_ids: &[Uuid]) {
             continue;
         };
         let _ = migrate_schema(&dst);
-        let ch: i64 = dst
-            .query_row("SELECT COUNT(*) FROM channels", [], |r| r.get(0))
-            .unwrap_or(0);
-        if ch > 0 {
+        // Repair only a wholly empty core table the legacy DB still has rows
+        // for — never resurrect rows a later sync legitimately removed.
+        let Ok(src) = Connection::open(&legacy) else {
             continue;
-        }
-        let legacy_ch: i64 = {
-            let Ok(src) = Connection::open(&legacy) else {
-                continue;
-            };
-            src.query_row(
-                "SELECT COUNT(*) FROM channels WHERE source_id = ?1",
-                params![id.to_string()],
-                |r| r.get(0),
-            )
-            .unwrap_or(0)
         };
-        if legacy_ch == 0 {
+        let mut missing: Vec<&str> = Vec::new();
+        for table in ["channels", "vod", "series"] {
+            if source_table_count(&dst, table, id) == 0
+                && source_table_count(&src, table, id) > 0
+            {
+                missing.push(table);
+            }
+        }
+        drop(src);
+        if missing.is_empty() {
             continue;
         }
-        info!(%id, legacy_ch, "repairing empty channels from legacy catalog");
+        info!(%id, ?missing, "repairing empty tables from legacy catalog");
         if let Err(e) = copy_source_rows(&dst, &legacy, id) {
             warn!(%id, error = %e, "repair copy failed");
             continue;
         }
-        let after: i64 = dst
-            .query_row("SELECT COUNT(*) FROM channels", [], |r| r.get(0))
-            .unwrap_or(0);
-        info!(%id, channels = after, "profile channels repaired");
+        info!(%id, "profile tables repaired from legacy catalog");
     }
 }
 
@@ -1779,6 +1681,16 @@ pub fn portal_checksum(part: &PlaylistBundle) -> String {
         .iter()
         .map(|s| {
             let ep_count: usize = s.seasons.iter().map(|se| se.episodes.len()).sum();
+            let mut eps: Vec<(u32, u32, &str, &str)> = s
+                .seasons
+                .iter()
+                .flat_map(|se| {
+                    se.episodes
+                        .iter()
+                        .map(move |e| (se.season_number, e.episode_num, e.id.as_str(), e.stream_url.as_str()))
+                })
+                .collect();
+            eps.sort_unstable();
             (
                 s.id.as_str(),
                 s.name.as_str(),
@@ -1787,11 +1699,12 @@ pub fn portal_checksum(part: &PlaylistBundle) -> String {
                 s.category_id.as_deref().unwrap_or(""),
                 s.seasons.len(),
                 ep_count,
+                eps,
             )
         })
         .collect();
     series.sort_unstable_by(|a, b| a.0.cmp(b.0));
-    for (id, name, cover, banner, cat, seasons, eps) in series {
+    for (id, name, cover, banner, cat, seasons, eps_count, eps) in series {
         hasher.update(id.as_bytes());
         hasher.update([0]);
         hasher.update(name.as_bytes());
@@ -1803,7 +1716,17 @@ pub fn portal_checksum(part: &PlaylistBundle) -> String {
         hasher.update(cat.as_bytes());
         hasher.update([0]);
         hasher.update(seasons.to_le_bytes());
-        hasher.update(eps.to_le_bytes());
+        hasher.update(eps_count.to_le_bytes());
+        // Episode identity + URL: panel token rotation must invalidate the
+        // checksum even when counts stay the same.
+        for (season_number, episode_num, ep_id, url) in eps {
+            hasher.update(season_number.to_le_bytes());
+            hasher.update(episode_num.to_le_bytes());
+            hasher.update(ep_id.as_bytes());
+            hasher.update([0]);
+            hasher.update(url.as_bytes());
+            hasher.update([0xfe]);
+        }
         hasher.update([0xff]);
     }
 

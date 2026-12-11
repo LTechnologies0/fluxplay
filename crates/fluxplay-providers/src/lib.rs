@@ -27,6 +27,10 @@ pub use stalker::StalkerClient;
 pub use xtream::XtreamClient;
 pub use xtream_url::parse_xtream_get_php;
 
+/// Largest XMLTV/EPG body loaded whole into memory (full `xmltv.php` dumps
+/// on big panels run 50-70 MB; short EPG is the sanctioned path).
+pub(crate) const MAX_EPG_BYTES: u64 = 8_000_000;
+
 /// Load VOD items for several Xtream categories concurrently.
 pub async fn load_xtream_vod_categories(
     source: &MediaSource,
@@ -253,7 +257,7 @@ async fn load_single(source: &MediaSource) -> Result<PlaylistBundle> {
                 return Ok(PlaylistBundle::default());
             }
             if let Some(len) = resp.content_length() {
-                if len > 8_000_000 {
+                if len > MAX_EPG_BYTES {
                     warn!(
                         len,
                         "XMLTV trop volumineux — skip (utiliser get_short_epg Xtream)"
@@ -268,7 +272,7 @@ async fn load_single(source: &MediaSource) -> Result<PlaylistBundle> {
                     return Ok(PlaylistBundle::default());
                 }
             };
-            if bytes.len() > 8_000_000 {
+            if bytes.len() as u64 > MAX_EPG_BYTES {
                 warn!(len = bytes.len(), "XMLTV body too large — skip");
                 return Ok(PlaylistBundle::default());
             }

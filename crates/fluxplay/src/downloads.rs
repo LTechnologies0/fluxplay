@@ -86,8 +86,10 @@ pub enum DownloadEvent {
     Finished(Result<PathBuf, String>),
 }
 
-/// Transfers at once; the rest wait as [`DownloadState::Queued`]. IPTV panels
-/// usually allow 1–2 connections per account, and playback needs one.
+/// Titles fetched at once when the panel does not announce
+/// `max_connections`. When it does, [`streams_for`] derives the title count
+/// (announced streams minus one kept for playback); connection slots inside
+/// a title are a separate budget, probed by [`Account`].
 pub const MAX_PARALLEL: usize = 2;
 
 #[derive(Debug)]
@@ -145,8 +147,10 @@ pub struct DownloadRequest {
     pub name: String,
     /// Catalog URL of the file.
     pub url: String,
-    /// Profile the title comes from: its servers, connection limit, User-Agent
-    /// and Referer apply.
+    /// Profile the title comes from: its servers, announced stream count and
+    /// User-Agent / Referer apply. Title streams (one token per title) and
+    /// connection slots sharing a token are budgeted separately by
+    /// [`Account`].
     pub source: Option<MediaSource>,
     pub user_agent: String,
     pub dir: PathBuf,
@@ -161,6 +165,24 @@ pub(crate) struct Plan {
     links: Arc<Links>,
     account: Arc<Account>,
     tuning: parallel::Tuning,
+    /// Per-server health (bad / failures / backoff) kept across the runs of
+    /// one download: a server that failed keeps its escalating backoff.
+    servers: Arc<Mutex<Vec<parallel::ServerState>>>,
+}
+
+impl Plan {
+    fn new(urls: Vec<String>, account: Arc<Account>, tuning: parallel::Tuning) -> Self {
+        let servers = Arc::new(Mutex::new(vec![
+            parallel::ServerState::default();
+            urls.len()
+        ]));
+        Self {
+            links: Arc::new(Links::new(urls, RENEW_WAIT)),
+            account,
+            tuning,
+            servers,
+        }
+    }
 }
 
 /// Stream the download described by `req`, reporting progress.
@@ -215,25 +237,25 @@ async fn resolve_plan(req: &DownloadRequest) -> (Plan, Option<String>, Option<u3
     use fluxplay_providers::servers;
     let Some(source) = &req.source else {
         return (
-            Plan {
-                links: Arc::new(Links::new(vec![req.url.clone()], RENEW_WAIT)),
-                account: Account::shared("", DEFAULT_CONNECTIONS, MAX_PARALLEL),
-                tuning: parallel::Tuning::DEFAULT,
-            },
+            Plan::new(
+                vec![req.url.clone()],
+                Account::shared("", DEFAULT_CONNECTIONS, MAX_PARALLEL),
+                parallel::Tuning::DEFAULT,
+            ),
             None,
             None,
         );
     };
     let ranking = servers::rank_if_stale(source).await;
-    let plan = Plan {
-        links: Arc::new(Links::new(servers::media_candidates(source, &req.url), RENEW_WAIT)),
-        account: Account::shared(
+    let plan = Plan::new(
+        servers::media_candidates(source, &req.url),
+        Account::shared(
             &source.id.to_string(),
             connections_for(ranking.max_connections),
             streams_for(ranking.max_connections),
         ),
-        tuning: parallel::Tuning::DEFAULT,
-    };
+        parallel::Tuning::DEFAULT,
+    );
     let referer = source.http_referer.clone().filter(|r| !r.trim().is_empty());
     (plan, referer, ranking.max_connections)
 }
@@ -674,7 +696,12 @@ async fn download_into(
             None => 0,
         };
         let outcome = match dest.as_mut().filter(|d| d.meta.todo.is_some()) {
-            Some(d) => parallel::run(&client, plan, d, None, tx).await,
+            Some(d) => {
+                let validator = session.validator_from.and_then(|idx| {
+                    d.meta.validator().map(|v| (idx, v.to_owned()))
+                });
+                parallel::run(&client, plan, d, None, session.url_idx, validator, tx).await
+            }
             None => attempt(&client, plan, &mut session, dir, &stem, &keys[0], &mut dest, tx).await,
         };
         let after = match &dest {
@@ -801,7 +828,7 @@ async fn attempt(
             .and_then(|v| v.to_str().ok())
             .and_then(parse_content_range);
         match range {
-            Some((start, full)) if start == offset => {
+            Some((start, full)) if start == offset && full.is_none_or(|t| t > offset) => {
                 total = full.or(body_len.map(|n| offset + n));
             }
             _ => {
@@ -843,13 +870,16 @@ async fn attempt(
             d.lock.set_len(total).map_err(|e| Fatal(format!("écriture disque : {e}")))?;
             d.meta.todo = Some(vec![(offset, total)]);
             d.save_meta();
+            let validator = session.validator_from.and_then(|idx| {
+                d.meta.validator().map(|v| (idx, v.to_owned()))
+            });
             let first = parallel::FirstResponse {
                 resp,
                 url_idx,
                 slot,
                 pos: offset,
             };
-            return parallel::run(client, plan, d, Some(first), tx).await;
+            return parallel::run(client, plan, d, Some(first), url_idx, validator, tx).await;
         }
     }
     d.save_meta();
@@ -1655,10 +1685,15 @@ mod tests {
     }
 
     fn plan_with(urls: Vec<String>, connections: usize, tuning: parallel::Tuning) -> Plan {
+        let servers = Arc::new(Mutex::new(vec![
+            parallel::ServerState::default();
+            urls.len()
+        ]));
         Plan {
             links: Arc::new(Links::new(urls, Duration::from_millis(1))),
             account: Account::detached(connections, connections),
             tuning,
+            servers,
         }
     }
 
@@ -1966,7 +2001,6 @@ mod tests {
         assert!((2..=3).contains(&peak), "peak {peak}: grew from 1, never past the panel's 3");
         let a = &plan.account;
         assert!(a.cap() < 3, "the refused trial slot was given back (cap {})", a.cap());
-        assert!(a.served() >= 2, "served {} peak {peak}", a.served());
     }
 
     #[tokio::test]
@@ -1992,7 +2026,6 @@ mod tests {
         assert!(srv.peak.load(Ordering::SeqCst) >= 4, "grew from 1 to the ceiling");
         let a = &plan.account;
         assert_eq!(a.ceiling(), 4, "nothing refused");
-        assert!(a.served() >= 3, "served {}", a.served());
     }
 
     #[tokio::test]

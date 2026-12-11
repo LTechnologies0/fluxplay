@@ -623,39 +623,72 @@ impl XtreamClient {
         }
     }
 
+    fn vod_item(&self, s: XcVodStream, category_fallback: Option<&str>) -> VodItem {
+        let ext = self.vod_ext(s.container_extension.as_deref());
+        let url = if let Some(ds) = s.direct_source.filter(|d| !d.is_empty()) {
+            ds
+        } else {
+            self.vod_stream_url(&s.stream_id, ext)
+        };
+        VodItem {
+            id: s.stream_id,
+            name: s.name,
+            stream_url: url,
+            poster: s.stream_icon,
+            plot: s.plot,
+            year: s.year.or(s.release_date).or(s.release_date_camel),
+            rating: s.rating,
+            genre: s.genre,
+            imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
+            actors: None,
+            director: None,
+            writer: None,
+            runtime: None,
+            rated: None,
+            awards: None,
+            language: None,
+            country: None,
+            category_id: s
+                .category_id
+                .or_else(|| category_fallback.map(ToString::to_string)),
+            source_id: Some(self.source_id),
+        }
+    }
+
+    fn series_item(&self, s: XcSeries, category_fallback: Option<&str>) -> SeriesItem {
+        SeriesItem {
+            id: s.series_id,
+            name: s.name,
+            cover: s.cover.or(s.cover_big.clone()),
+            banner: s.cover_big,
+            plot: s.plot,
+            year: s.year.or(s.release_date).or(s.release_date_camel),
+            rating: s.rating,
+            genre: s.genre,
+            imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
+            actors: None,
+            director: None,
+            writer: None,
+            runtime: None,
+            rated: None,
+            awards: None,
+            language: None,
+            country: None,
+            seasons: Vec::new(),
+            source_id: Some(self.source_id),
+            category_id: s
+                .category_id
+                .or_else(|| category_fallback.map(ToString::to_string)),
+        }
+    }
+
     fn map_vod_dump(&self, arr: Vec<Value>) -> Option<Vec<VodItem>> {
         let mut out = Vec::with_capacity(arr.len());
         for item in arr {
             let Ok(s) = serde_json::from_value::<XcVodStream>(item) else {
                 continue;
             };
-            let ext = self.vod_ext(s.container_extension.as_deref());
-            let url = if let Some(ds) = s.direct_source.filter(|d| !d.is_empty()) {
-                ds
-            } else {
-                self.vod_stream_url(&s.stream_id, ext)
-            };
-            out.push(VodItem {
-                id: s.stream_id,
-                name: s.name,
-                stream_url: url,
-                poster: s.stream_icon,
-                plot: s.plot,
-                year: s.year.or(s.release_date).or(s.release_date_camel),
-                rating: s.rating,
-                genre: s.genre,
-                imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
-                actors: None,
-                director: None,
-                writer: None,
-                runtime: None,
-                rated: None,
-                awards: None,
-                language: None,
-                country: None,
-                category_id: s.category_id,
-                source_id: Some(self.source_id),
-            });
+            out.push(self.vod_item(s, None));
         }
         Some(out)
     }
@@ -689,28 +722,7 @@ impl XtreamClient {
             let Ok(s) = serde_json::from_value::<XcSeries>(item) else {
                 continue;
             };
-            out.push(SeriesItem {
-                id: s.series_id,
-                name: s.name,
-                cover: s.cover.or(s.cover_big.clone()),
-                banner: s.cover_big,
-                plot: s.plot,
-                year: s.year.or(s.release_date).or(s.release_date_camel),
-                rating: s.rating,
-                genre: s.genre,
-                imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
-                actors: None,
-                director: None,
-                writer: None,
-                runtime: None,
-                rated: None,
-                awards: None,
-                language: None,
-                country: None,
-                seasons: Vec::new(),
-                source_id: Some(self.source_id),
-                category_id: s.category_id,
-            });
+            out.push(self.series_item(s, None));
         }
         Some(out)
     }
@@ -752,33 +764,7 @@ impl XtreamClient {
             let Ok(s) = serde_json::from_value::<XcVodStream>(item) else {
                 continue;
             };
-            let ext = self.vod_ext(s.container_extension.as_deref());
-            let url = if let Some(ds) = s.direct_source.filter(|d| !d.is_empty()) {
-                ds
-            } else {
-                self.vod_stream_url(&s.stream_id, ext)
-            };
-            out.push(VodItem {
-                id: s.stream_id,
-                name: s.name,
-                stream_url: url,
-                poster: s.stream_icon,
-                plot: s.plot,
-                year: s.year.or(s.release_date).or(s.release_date_camel),
-                rating: s.rating,
-                genre: s.genre,
-                imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
-                actors: None,
-                director: None,
-                writer: None,
-                runtime: None,
-                rated: None,
-                awards: None,
-                language: None,
-                country: None,
-                category_id: s.category_id.or_else(|| Some(category_id.to_string())),
-                source_id: Some(self.source_id),
-            });
+            out.push(self.vod_item(s, Some(category_id)));
         }
         debug!(%category_id, n = out.len(), "load_vod_category done");
         Ok(out)
@@ -799,28 +785,7 @@ impl XtreamClient {
             let Ok(s) = serde_json::from_value::<XcSeries>(item) else {
                 continue;
             };
-            out.push(SeriesItem {
-                id: s.series_id,
-                name: s.name,
-                cover: s.cover.or(s.cover_big.clone()),
-                banner: s.cover_big,
-                plot: s.plot,
-                year: s.year.or(s.release_date).or(s.release_date_camel),
-                rating: s.rating,
-                genre: s.genre,
-                imdb_id: s.imdb_id.filter(|id| !id.is_empty() && id != "0"),
-                actors: None,
-                director: None,
-                writer: None,
-                runtime: None,
-                rated: None,
-                awards: None,
-                language: None,
-                country: None,
-                seasons: Vec::new(),
-                source_id: Some(self.source_id),
-                category_id: s.category_id.or_else(|| Some(category_id.to_string())),
-            });
+            out.push(self.series_item(s, Some(category_id)));
         }
         debug!(%category_id, n = out.len(), "load_series_category done");
         Ok(out)

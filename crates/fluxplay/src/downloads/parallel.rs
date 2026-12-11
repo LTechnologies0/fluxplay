@@ -9,8 +9,9 @@
 //!
 //! Every connection holds one of the account's slots ([`Account`]); the file
 //! keeps connections waiting for more, which is what lets the account try
-//! one more slot. All of them talk to the first working server, sharing its
-//! stream token: each server of the account would be one more stream.
+//! one more slot. All of them talk to one pinned server at a time, sharing
+//! its stream token: each server of the account would be one more stream.
+//! The pin only moves once that server has drained and failed.
 //!
 //! Busy CDN nodes throttle each request to about 1 MB/s after a first burst
 //! at full speed, while a new request starts at full speed again: a
@@ -197,7 +198,7 @@ impl Work {
 }
 
 #[derive(Debug, Default, Clone)]
-struct ServerState {
+pub(crate) struct ServerState {
     /// Cannot serve this file (missing, no byte ranges, other size).
     bad: bool,
     active: usize,
@@ -211,7 +212,15 @@ struct Shared {
     /// appending descriptor on Linux).
     file: std::fs::File,
     work: Mutex<Work>,
-    servers: Mutex<Vec<ServerState>>,
+    /// Health shared with the [`Plan`], so backoff/bad survive between runs
+    /// of one download instead of resetting every retry.
+    servers: Arc<Mutex<Vec<ServerState>>>,
+    /// The one server every connection of this run talks to (one stream
+    /// token). Advances only once it has drained (`active == 0`) and failed
+    /// or went bad.
+    current: Mutex<usize>,
+    /// `If-Range` validator and the only server it may be sent to.
+    validator: Option<(usize, String)>,
     account: Arc<Account>,
     /// Connections whose server answered and that are transferring.
     flowing: AtomicUsize,
@@ -238,22 +247,46 @@ impl Shared {
         *self.last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
     }
 
-    /// First usable server in ranking order.
+    fn usable(s: &ServerState, now: Instant) -> bool {
+        !s.bad && s.retry_at.is_none_or(|t| t <= now)
+    }
+
+    /// The pinned server for this run: the handed-over/preferred one until
+    /// it has drained and failed or went bad, then the first usable server.
+    /// Never a second server while connections of the current one still flow
+    /// (that would mint a second stream token and revoke the first).
     fn pick_server(&self) -> Option<usize> {
         let now = Instant::now();
         let mut servers = self.servers();
-        let i = servers
-            .iter()
-            .position(|s| !s.bad && s.retry_at.is_none_or(|t| t <= now))?;
-        servers[i].active += 1;
-        Some(i)
+        if servers.is_empty() {
+            return None;
+        }
+        let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        let cur = (*current).min(servers.len() - 1);
+        if Self::usable(&servers[cur], now) {
+            servers[cur].active += 1;
+            return Some(cur);
+        }
+        if servers[cur].active > 0 {
+            return None;
+        }
+        let next = servers.iter().position(|s| Self::usable(s, now))?;
+        *current = next;
+        servers[next].active += 1;
+        Some(next)
     }
 
     fn server_available(&self) -> bool {
         let now = Instant::now();
-        self.servers()
-            .iter()
-            .any(|s| !s.bad && s.retry_at.is_none_or(|t| t <= now))
+        let servers = self.servers();
+        if servers.is_empty() {
+            return false;
+        }
+        let current = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        let cur = (*current).min(servers.len() - 1);
+        Self::usable(&servers[cur], now)
+            || (servers[cur].active == 0
+                && servers.iter().any(|s| Self::usable(s, now)))
     }
 
     fn all_bad(&self) -> bool {
@@ -306,6 +339,8 @@ pub(crate) async fn run(
     plan: &Plan,
     d: &mut Dest,
     first: Option<FirstResponse>,
+    preferred: usize,
+    validator: Option<(usize, String)>,
     tx: &mut mpsc::Sender<DownloadEvent>,
 ) -> Result<(), AttemptError> {
     use AttemptError::{Fatal, Retry};
@@ -323,11 +358,27 @@ pub(crate) async fn run(
         file.set_len(total)
             .map_err(|e| Fatal(format!("écriture disque : {e}")))?;
     }
+    // No connection of a previous run survives into this one: start drained
+    // (an aborted run may have left `active` counts behind), keeping the
+    // learned bad/failures/backoff.
+    {
+        let mut servers = plan.servers.lock().unwrap_or_else(|p| p.into_inner());
+        for s in servers.iter_mut() {
+            s.active = 0;
+        }
+    }
+    let current = first
+        .as_ref()
+        .map(|f| f.url_idx)
+        .unwrap_or(preferred)
+        .min(plan.links.len().saturating_sub(1));
     let sh = Arc::new(Shared {
         total,
         file,
         work: Mutex::new(Work::new(&holes)),
-        servers: Mutex::new(vec![ServerState::default(); plan.links.len()]),
+        servers: Arc::clone(&plan.servers),
+        current: Mutex::new(current),
+        validator,
         account: Arc::clone(&plan.account),
         flowing: AtomicUsize::new(0),
         last_error: Mutex::new(None),
@@ -424,6 +475,10 @@ pub(crate) async fn run(
     };
     set.abort_all();
     while set.join_next().await.is_some() {}
+    // Dropped/aborted connections never reported back: nobody is flowing now.
+    for s in sh.servers().iter_mut() {
+        s.active = 0;
+    }
     checkpoint(&sh, d).await;
     if matches!(result, Err(Retry(ref m)) if m.starts_with("reprise refusée")) {
         d.truncate().map_err(Fatal)?;
@@ -466,7 +521,12 @@ async fn connection(
     let mut reopen: Option<(Slot, u64)> = None;
     loop {
         let (slot, id, pos, resp, idx) = if let Some(h) = handed.take() {
-            let pos = sh.work().holes_of(h.id).map_or(0, |(p, _)| p);
+            let Some((pos, _)) = sh.work().holes_of(h.id) else {
+                // Span vanished (should not happen: claimed before spawn).
+                // Never fetch into offset 0 on a guess.
+                sh.server_done(h.idx, ServerOutcome::Ok);
+                return Ok(());
+            };
             (h.slot, h.id, pos, h.resp, h.idx)
         } else {
             let (slot, id, pos) = match reopen.take() {
@@ -531,7 +591,13 @@ async fn open(
     // Open-ended: CDN nodes let such a request run at full speed for ~256 MiB
     // but a bounded one for ~16 MiB. The connection stops at its span's end.
     let sent = links
-        .send(client, idx, |req| req.header(header::RANGE, format!("bytes={pos}-")))
+        .send(client, idx, |req| {
+            let req = req.header(header::RANGE, format!("bytes={pos}-"));
+            match &sh.validator {
+                Some((owner, v)) if *owner == idx => req.header(header::IF_RANGE, v.as_str()),
+                _ => req,
+            }
+        })
         .await;
     let fail = |outcome: ServerOutcome, e: String| {
         sh.note_error(e);
@@ -552,7 +618,7 @@ async fn open(
             .get(header::CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
             .and_then(parse_content_range);
-        if range == Some((pos, Some(sh.total))) {
+        if range_matches_total(range, pos, sh.total) {
             return Ok(Some((resp, idx)));
         }
         fail(ServerOutcome::Bad, "plage inattendue".into());
@@ -578,6 +644,17 @@ async fn open(
         return Err(e.unwrap_or_else(|| "aucun serveur ne fournit ce fichier".into()));
     }
     Ok(None)
+}
+
+/// A `206` answer is usable when it starts at `pos` and its total, if the
+/// server reports one, is the known file size. A `*` total is fine: the size
+/// was already validated by the sequential attempt.
+fn range_matches_total(range: Option<(u64, Option<u64>)>, pos: u64, total: u64) -> bool {
+    match range {
+        Some((start, None)) => start == pos,
+        Some((start, Some(t))) => start == pos && t == total,
+        None => false,
+    }
 }
 
 /// How a transfer into a span ended.
@@ -716,6 +793,15 @@ mod tests {
         recycle_window: Duration::from_secs(3),
         recycle_age: Duration::from_secs(3600),
     };
+
+    #[test]
+    fn range_total_star_or_absent_is_accepted() {
+        assert!(range_matches_total(Some((10, Some(100))), 10, 100));
+        assert!(range_matches_total(Some((10, None)), 10, 100));
+        assert!(!range_matches_total(Some((10, Some(99))), 10, 100), "different total");
+        assert!(!range_matches_total(Some((9, None)), 10, 100), "wrong start");
+        assert!(!range_matches_total(None, 10, 100));
+    }
 
     #[test]
     fn take_caps_spans_then_splits_the_largest() {

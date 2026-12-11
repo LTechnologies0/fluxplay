@@ -9,7 +9,6 @@ description = "Core models, playlist parsers, and protocol URL types for FluxPla
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 url.workspace = true
 chrono.workspace = true
 uuid.workspace = true

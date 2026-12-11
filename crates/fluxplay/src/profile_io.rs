@@ -195,33 +195,45 @@ fn remap_catalog_source_id(path: &Path, old: Uuid, new: Uuid) -> Result<(), Stri
     let new_s = new.to_string();
     for table in ["categories", "channels", "vod", "series"] {
         let sql = format!("UPDATE {table} SET source_id = ?1 WHERE source_id = ?2");
-        let _ = conn.execute(&sql, rusqlite::params![new_s, old_s]);
+        conn.execute(&sql, rusqlite::params![new_s, old_s])
+            .map_err(|e| format!("remap {table} source_id: {e}"))?;
     }
-    // Patch JSON payloads that embed source_id
+    // Patch JSON payloads structurally: only the top-level `source_id`
+    // field is rewritten (a blind substring replace could hit plot text
+    // or a stream URL that merely contains the old UUID).
     for table in ["channels", "vod", "series"] {
         let sql = format!("SELECT id, payload FROM {table}");
         let updates = {
-            let Ok(mut stmt) = conn.prepare(&sql) else {
-                continue;
-            };
-            let Ok(rows) = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            }) else {
-                continue;
-            };
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| format!("remap {table} read: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("remap {table} read: {e}"))?;
             let mut updates = Vec::new();
-            for row in rows.flatten() {
-                let (id, mut payload) = row;
-                if payload.contains(&old_s) {
-                    payload = payload.replace(&old_s, &new_s);
-                    updates.push((id, payload));
+            for row in rows {
+                let (id, payload) = row.map_err(|e| format!("remap {table} row: {e}"))?;
+                if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&payload) {
+                    let hit = value
+                        .get("source_id")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s == old_s);
+                    if hit {
+                        value["source_id"] = serde_json::Value::String(new_s.clone());
+                        if let Ok(patched) = serde_json::to_string(&value) {
+                            updates.push((id, patched));
+                        }
+                    }
                 }
             }
             updates
         };
         let upd = format!("UPDATE {table} SET payload = ?1 WHERE source_id = ?3 AND id = ?2");
         for (id, payload) in updates {
-            let _ = conn.execute(&upd, rusqlite::params![payload, id, new_s]);
+            conn.execute(&upd, rusqlite::params![payload, id, new_s])
+                .map_err(|e| format!("remap {table} payload: {e}"))?;
         }
     }
     conn.commit().map_err(|e| format!("sqlite: {e}"))

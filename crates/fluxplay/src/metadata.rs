@@ -412,6 +412,13 @@ impl MetaPatch {
             && self.rating.is_none()
             && self.imdb_id.is_none()
             && self.actors.is_none()
+            && self.director.is_none()
+            && self.writer.is_none()
+            && self.runtime.is_none()
+            && self.rated.is_none()
+            && self.awards.is_none()
+            && self.language.is_none()
+            && self.country.is_none()
     }
 
     pub fn apply_vod(&self, item: &mut VodItem) {
@@ -477,15 +484,17 @@ impl MetaPatch {
 }
 
 fn http() -> reqwest::Client {
-    fluxplay_providers::app_http("FluxPlay/0.2 (+metadata; public APIs only)", 14).unwrap_or_else(
-        |_| {
-            reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(14))
-                .user_agent("FluxPlay/0.2 (+metadata; public APIs only)")
-                .build()
-                .expect("metadata HTTP client")
-        },
-    )
+    let ua = format!(
+        "FluxPlay/{} (+metadata; public APIs only)",
+        env!("CARGO_PKG_VERSION")
+    );
+    fluxplay_providers::app_http(&ua, 14).unwrap_or_else(|_| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(14))
+            .user_agent(ua)
+            .build()
+            .expect("metadata HTTP client")
+    })
 }
 
 /// Shared throttle for a single public API host (min interval + 429 cooldown).
@@ -868,6 +877,10 @@ async fn omdb_by_id(imdb_id: &str) -> Option<MetaPatch> {
 /// Search (`s=`) then pick the best row (year + title similarity), not blindly the first.
 async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
     let key = omdb_key()?;
+    let gate = omdb_gate();
+    if gate.blocked() {
+        return None;
+    }
     let mut candidates = Vec::new();
 
     // Try full title, then a shortened form (drop trailing subtitle noise).
@@ -884,6 +897,10 @@ async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
     }
 
     for title_q in queries {
+        if gate.blocked() {
+            break;
+        }
+        gate.wait_turn().await;
         let mut url = format!(
             "https://www.omdbapi.com/?apikey={}&s={}",
             urlencoding_lite(&key),
@@ -900,6 +917,10 @@ async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
         let Some(resp) = http().get(&url).send().await.ok() else {
             continue;
         };
+        if resp.status().as_u16() == 429 {
+            gate.trip_429(60);
+            break;
+        }
         if !resp.status().is_success() {
             continue;
         }
@@ -918,10 +939,15 @@ async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
                     url2.push_str("&type=");
                     url2.push_str(kind);
                 }
-                if let Ok(resp2) = http().get(&url2).send().await {
-                    if let Ok(body2) = resp2.json::<OmdbSearchResp>().await {
-                        if let Some(list) = body2.search {
-                            candidates.extend(list);
+                if !gate.blocked() {
+                    gate.wait_turn().await;
+                    if let Ok(resp2) = http().get(&url2).send().await {
+                        if resp2.status().as_u16() == 429 {
+                            gate.trip_429(60);
+                        } else if let Ok(body2) = resp2.json::<OmdbSearchResp>().await {
+                            if let Some(list) = body2.search {
+                                candidates.extend(list);
+                            }
                         }
                     }
                 }
@@ -1221,7 +1247,10 @@ async fn wiki_fetch(lang: &str, page: &str) -> Option<WikiSummary> {
     );
     let resp = http()
         .get(&url)
-        .header("Api-User-Agent", "FluxPlay/0.2 (metadata fallback)")
+        .header(
+            "Api-User-Agent",
+            format!("FluxPlay/{} (metadata fallback)", env!("CARGO_PKG_VERSION")),
+        )
         .send()
         .await
         .ok()?;
@@ -1481,7 +1510,7 @@ pub fn fmt_year(y: Option<&str>) -> Option<String> {
     let rest = &y[4..];
     if let Some(r) = rest.strip_prefix('–').or_else(|| rest.strip_prefix('-')) {
         let end: String = r.chars().take(4).collect();
-        if r.is_empty() && !y.contains('-') {
+        if r.is_empty() {
             return Some(format!("{digits}–"));
         }
         if end.len() == 4 && end.chars().all(|c| c.is_ascii_digit()) && r.len() == 4 {

@@ -17,7 +17,13 @@ const GOOGLE_CHUNK: usize = 1500;
 const MYMEMORY_CHUNK: usize = 450;
 
 fn http() -> reqwest::Client {
-    fluxplay_providers::app_http("Mozilla/5.0 (X11; Linux x86_64) FluxPlay/0.2", 12)
+    fluxplay_providers::app_http(
+        &format!(
+            "Mozilla/5.0 (X11; Linux x86_64) FluxPlay/{}",
+            env!("CARGO_PKG_VERSION")
+        ),
+        12,
+    )
         .unwrap_or_else(|_| {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(12))

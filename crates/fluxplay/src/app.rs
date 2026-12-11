@@ -42,6 +42,11 @@ use std::sync::Mutex;
 #[cfg(target_os = "android")]
 static PENDING_CATALOG_BOOT: Mutex<Option<crate::catalog_db::CatalogDb>> = Mutex::new(None);
 
+/// Catalog DB checked out to a browse-index rebuild; handed back here
+/// because `Message` must stay `Clone` (a `CatalogDb` cannot travel in it).
+static CATALOG_CHECKOUT: std::sync::Mutex<Option<crate::catalog_db::CatalogDb>> =
+    std::sync::Mutex::new(None);
+
 pub(crate) fn run_daemon() -> iced::Result {
     // Adapter pick happens before FluxPlay::new. Export the saved GPU first.
     let saved = crate::storage::load();
@@ -573,7 +578,6 @@ pub(crate) enum Message {
     CycleDisplayPanel,
     CycleAndroidPresentPref,
     ToggleTonemapHdr,
-    ToggleRememberPosition,
     CycleDefaultAspect,
     CycleDefaultDeinterlace,
     CycleDefaultUpscale,
@@ -756,6 +760,11 @@ impl FluxPlay {
         }
 
         let source_ids: Vec<Uuid> = sources.iter().map(|s| s.id).collect();
+        let enabled_ids: Vec<Uuid> = sources
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.id)
+            .collect();
         // Desktop: open DB on boot (OK). Android: defer open+counts off UI (ANR).
         #[cfg(not(target_os = "android"))]
         let catalog_db = crate::catalog_db::CatalogDb::open(&source_ids);
@@ -767,7 +776,7 @@ impl FluxPlay {
         #[cfg(not(target_os = "android"))]
         let (ch_n, vod_n, ser_n) = catalog_db
             .as_ref()
-            .map(|db| db.counts())
+            .map(|db| db.counts_for(&enabled_ids))
             .unwrap_or((0, 0, 0));
         #[cfg(target_os = "android")]
         let (ch_n, vod_n, ser_n) = (0usize, 0usize, 0usize);
@@ -775,7 +784,7 @@ impl FluxPlay {
         #[cfg(not(target_os = "android"))]
         let sync_fresh = catalog_db
             .as_ref()
-            .map(|db| db.is_sync_fresh())
+            .map(|db| db.is_sync_fresh(&enabled_ids))
             .unwrap_or(false);
         #[cfg(target_os = "android")]
         let sync_fresh = false;
@@ -978,13 +987,19 @@ impl FluxPlay {
         #[cfg(target_os = "android")]
         {
             let ids = source_ids.clone();
+            let enabled = enabled_ids.clone();
             boot.push(Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
                         let db = crate::catalog_db::CatalogDb::open(&ids);
-                        let counts = db.as_ref().map(|d| d.counts()).unwrap_or((0, 0, 0));
-                        let sync_fresh =
-                            db.as_ref().map(|d| d.is_sync_fresh()).unwrap_or(false);
+                        let counts = db
+                            .as_ref()
+                            .map(|d| d.counts_for(&enabled))
+                            .unwrap_or((0, 0, 0));
+                        let sync_fresh = db
+                            .as_ref()
+                            .map(|d| d.is_sync_fresh(&enabled))
+                            .unwrap_or(false);
                         if let Ok(mut slot) = PENDING_CATALOG_BOOT.lock() {
                             *slot = db;
                         }
@@ -2646,7 +2661,6 @@ impl FluxPlay {
                 tracing::info!(id = %ch.id, name = %ch.name, "play channel");
                 self.selected_channel = Some(ch.id.clone());
                 self.apply_source_headers_for(&ch);
-                self.settings.push_recent(&ch);
                 let epg_task = self.fetch_epg_for(vec![(ch.id.clone(), ch.source_id)]);
                 let art = crate::images::pick_art(
                     ch.logo.as_deref().or(ch.tvg_logo.as_deref()),
@@ -4702,10 +4716,16 @@ impl FluxPlay {
                         if self.selected_series_category.is_none() {
                             self.selected_series_category = Some("*".into());
                         }
+                        let enabled_ids: Vec<Uuid> = self
+                            .sources
+                            .iter()
+                            .filter(|s| s.enabled)
+                            .map(|s| s.id)
+                            .collect();
                         let sync_fresh = self
                             .catalog_db
                             .as_ref()
-                            .map(|db| db.is_sync_fresh())
+                            .map(|db| db.is_sync_fresh(&enabled_ids))
                             .unwrap_or(false);
                         self.status = if sync_fresh {
                             format!(
@@ -4854,6 +4874,13 @@ impl FluxPlay {
                 index,
                 episode_flat,
             } => {
+                // Restore the checked-out DB first — even a stale gen must
+                // not lose it.
+                if self.catalog_db.is_none() {
+                    if let Ok(mut slot) = CATALOG_CHECKOUT.lock() {
+                        self.catalog_db = slot.take();
+                    }
+                }
                 if gen != self.jobs.browse_gen() {
                     return Task::none();
                 }
@@ -4876,7 +4903,9 @@ impl FluxPlay {
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_series(&saved);
+                            if let Err(e) = db.persist_series(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_series failed");
+                            }
                         }
                     }
                 }
@@ -4887,7 +4916,9 @@ impl FluxPlay {
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_vod(&saved);
+                            if let Err(e) = db.persist_vod(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_vod failed");
+                            }
                         }
                     }
                 }
@@ -4915,7 +4946,9 @@ impl FluxPlay {
                         if let (Some(db), Some(sid)) = (&self.catalog_db, existing.source_id) {
                             let mut saved = existing.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_vod(&saved);
+                            if let Err(e) = db.persist_vod(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_vod failed");
+                            }
                         }
                     }
                     if self.vod_detail.as_ref().map(|d| d.id.as_str()) == Some(item.id.as_str()) {
@@ -5171,15 +5204,6 @@ impl FluxPlay {
                     "Tonemap HDR→SDR inactif".into()
                 };
             }
-            Message::ToggleRememberPosition => {
-                self.settings.remember_position = !self.settings.remember_position;
-                self.persist();
-                self.status = if self.settings.remember_position {
-                    "Reprise position activée".into()
-                } else {
-                    "Reprise position désactivée".into()
-                };
-            }
             Message::CycleDefaultAspect => {
                 self.settings.aspect = self.settings.aspect.cycle();
                 self.persist();
@@ -5350,7 +5374,7 @@ impl FluxPlay {
                         if let Some(raw) = self
                             .catalog_db
                             .as_ref()
-                            .and_then(|db| db.payload_by_id("series", &id))
+                            .and_then(|db| db.payload_by_id("series", detail.source_id, &id))
                         {
                             if let Ok(full) = serde_json::from_str::<SeriesItem>(&raw) {
                                 detail.seasons = full.seasons;
@@ -5414,14 +5438,21 @@ impl FluxPlay {
                         crate::names::display_title(&item.name),
                         item.seasons.len()
                     );
+                    let mut to_persist: Option<SeriesItem> = None;
                     let in_catalog =
                         match self.bundle.series.iter_mut().find(|s| s.id == item.id) {
                             Some(existing) => {
                                 merge_xtream_series_fields(existing, &item);
+                                to_persist = Some(existing.clone());
                                 true
                             }
                             None => false,
                         };
+                    if let (Some(db), Some(saved)) = (&self.catalog_db, to_persist) {
+                        if let Err(e) = db.persist_series(&saved) {
+                            tracing::warn!(error = %e, "catalog persist_series failed");
+                        }
+                    }
                     // Late answer for a page the viewer already left (or closed): catalog only.
                     let open = self.series_detail.as_ref().map(|d| d.id.as_str());
                     if open.map(|id| id != item.id).unwrap_or(in_catalog) {
@@ -5456,7 +5487,9 @@ impl FluxPlay {
                 if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
                     let mut saved = item;
                     saved.source_id = Some(sid);
-                    let _ = db.persist_series(&saved);
+                    if let Err(e) = db.persist_series(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_series failed");
+                            }
                 }
                 if open {
                     return self.translate_open_detail_task();
@@ -5527,7 +5560,9 @@ impl FluxPlay {
                         if let (Some(db), Some(sid)) = (&self.catalog_db, existing.source_id) {
                             let mut saved = existing.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_vod(&saved);
+                            if let Err(e) = db.persist_vod(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_vod failed");
+                            }
                         }
                     }
                     // Merge into the open page: the panel answer lacks fields the catalog /
@@ -5620,7 +5655,9 @@ impl FluxPlay {
                         if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_series(&saved);
+                            if let Err(e) = db.persist_series(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_series failed");
+                            }
                         }
                     }
                     if let Some(detail) = &mut self.series_detail {
@@ -5640,7 +5677,9 @@ impl FluxPlay {
                         if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
-                            let _ = db.persist_vod(&saved);
+                            if let Err(e) = db.persist_vod(&saved) {
+                                tracing::warn!(error = %e, "catalog persist_vod failed");
+                            }
                         }
                     }
                     if let Some(detail) = &mut self.vod_detail {
@@ -5678,7 +5717,7 @@ impl FluxPlay {
             }
             Message::ImageLoaded(Err((url, err))) => {
                 self.jobs.images.tick();
-                tracing::debug!(%url, %err, "image fetch failed");
+                tracing::debug!(url = %fluxplay_providers::redact_urls(&url), err = %fluxplay_providers::redact_urls(&err), "image fetch failed");
                 // Permanent: HTTP 4xx (except 408/429 already retried), garbage body, too large.
                 let permanent = (err.starts_with("HTTP 4")
                     && !err.contains("HTTP 408")
@@ -5815,9 +5854,10 @@ impl FluxPlay {
         if todo.is_empty() {
             return Task::none();
         }
+        let ids: Vec<Uuid> = self.sources.iter().map(|s| s.id).collect();
         Task::perform(
             async move {
-                let db = crate::catalog_db::CatalogDb::open(&[]);
+                let db = crate::catalog_db::CatalogDb::open(&ids);
                 let (long, short): (Vec<String>, Vec<String>) =
                     todo.iter().cloned().partition(|t| t.len() > 600);
                 let mut done: Vec<(String, String)> = Vec::new();
@@ -5991,11 +6031,12 @@ impl FluxPlay {
         }
 
         let meta_parallel = self.display_caps.tuning.meta_parallel;
+        let ids: Vec<Uuid> = self.sources.iter().map(|s| s.id).collect();
         Task::perform(
             async move {
                 let mut series_out = series_cached;
                 let mut vod_out = vod_cached;
-                let db = crate::catalog_db::CatalogDb::open(&[]);
+                let db = crate::catalog_db::CatalogDb::open(&ids);
                 let mut set = tokio::task::JoinSet::new();
                 // OMDb / TVMaze / iTunes share a global gate — host caps clamp this.
 
@@ -6260,7 +6301,6 @@ impl FluxPlay {
         let group = self.selected_group.clone();
         let vod_cat = self.selected_vod_category.clone();
         let series_cat = self.selected_series_category.clone();
-        let source_ids: Vec<Uuid> = self.sources.iter().map(|s| s.id).collect();
 
         // Slim rows: avoid cloning titles when we only need category / id match.
         let live_rows: Vec<(usize, String, Option<String>)> = if matches!(tab, Tab::Live) {
@@ -6316,22 +6356,31 @@ impl FluxPlay {
             };
 
         progress.reset(1);
+        // Check out the open catalog DB for the FTS search instead of
+        // re-opening (and re-migrating) every profile on each rebuild.
+        // It returns via CATALOG_CHECKOUT (picked up in BrowseIndexReady);
+        // while checked out, other handlers simply skip catalog access.
+        let catalog_db = self.catalog_db.take();
         Task::perform(
             async move {
                 crate::async_jobs::run_blocking(move || {
-                    build_browse_index_blocking(
+                    let out = build_browse_index_blocking(
                         tab,
                         q,
                         group,
                         vod_cat,
                         series_cat,
-                        source_ids,
+                        catalog_db.as_ref(),
                         live_rows,
                         vod_rows,
                         series_rows,
                         lang,
                         progress,
-                    )
+                    );
+                    if let Ok(mut slot) = CATALOG_CHECKOUT.lock() {
+                        *slot = catalog_db;
+                    }
+                    out
                 })
                 .await
                 .unwrap_or_default()
@@ -9473,40 +9522,11 @@ impl FluxPlay {
             .spacing(8)
             .wrap(),
             text(format!(
-                "Volume par défaut : {:.0}%{}",
-                self.settings.volume * 100.0,
-                {
-                    #[cfg(target_os = "android")]
-                    {
-                        String::new()
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        format!(
-                            " · mémoriser position : {}",
-                            if self.settings.remember_position {
-                                "oui"
-                            } else {
-                                "non"
-                            }
-                        )
-                    }
-                }
+                "Volume par défaut : {:.0}%",
+                self.settings.volume * 100.0
             ))
             .size(12)
             .color(ui.ink_muted()),
-            row![pill_button(
-                text(if self.settings.remember_position {
-                    "Reprise position : activée"
-                } else {
-                    "Reprise position : désactivée"
-                }),
-                Message::ToggleRememberPosition,
-                ui,
-                self.settings.remember_position
-            )]
-            .spacing(8)
-            .wrap(),
             section(
                 "5. Affichage & FPS",
                 "Un seul GPU fait le décodage et l'affichage. Le changement d'écran demande un redémarrage.",
@@ -10094,7 +10114,7 @@ fn build_browse_index_blocking(
     group: Option<String>,
     vod_cat: Option<String>,
     series_cat: Option<String>,
-    source_ids: Vec<Uuid>,
+    catalog_db: Option<&crate::catalog_db::CatalogDb>,
     live_rows: Vec<(usize, String, Option<String>)>,
     vod_rows: Vec<(usize, String, String, Option<String>)>,
     series_rows: Vec<(usize, String, String, Option<String>)>,
@@ -10150,7 +10170,7 @@ fn build_browse_index_blocking(
             if let Some(ql) = q_lc.as_deref().filter(|s| !s.is_empty()) {
                 let _ = ql;
                 if !q.is_empty() {
-                    if let Some(db) = crate::catalog_db::CatalogDb::open(&source_ids) {
+                    if let Some(db) = catalog_db {
                         let found = db.search_vod_ids(&q, cat, 50_000);
                         let want: std::collections::HashSet<&str> =
                             found.iter().map(String::as_str).collect();
@@ -10211,7 +10231,7 @@ fn build_browse_index_blocking(
                 Some(id) => Some(id),
             };
             if !q.is_empty() {
-                if let Some(db) = crate::catalog_db::CatalogDb::open(&source_ids) {
+                if let Some(db) = catalog_db {
                     let found = db.search_series_ids(&q, cat, 50_000);
                     let want: std::collections::HashSet<&str> =
                         found.iter().map(String::as_str).collect();
@@ -10325,7 +10345,6 @@ fn play_options_from(settings: &AppSettings) -> PlayOptions {
         tonemap_hdr: settings.tonemap_hdr,
         video_max_wh: settings.video_quality.max_wh(),
         hdr_mode: settings.hdr_mode,
-        display_panel: settings.display_panel,
         external_player: Some(settings.external_player.clone()).filter(|s| !s.is_empty()),
         media_title: None,
     };
@@ -11031,7 +11050,6 @@ fn ui_action_label(message: &Message) -> Option<&'static str> {
         Message::CycleDisplayPanel => "reglages.panel",
         Message::CycleAndroidPresentPref => "reglages.present_android",
         Message::ToggleTonemapHdr => "reglages.tonemap",
-        Message::ToggleRememberPosition => "reglages.remember_pos",
         Message::CycleDefaultAspect => "reglages.default_aspect",
         Message::CycleDefaultDeinterlace => "reglages.default_deint",
         Message::CycleDefaultUpscale => "reglages.default_upscale",

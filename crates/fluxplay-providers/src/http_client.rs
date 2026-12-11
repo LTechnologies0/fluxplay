@@ -5,6 +5,7 @@
 //! so no local resolver is attached. While WireGuard is enabled but not up yet,
 //! requests are pointed at a dead proxy instead of leaking to the clearnet.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -20,7 +21,7 @@ use crate::{ProviderError, Result};
 
 static NET: OnceLock<Mutex<NetworkSettings>> = OnceLock::new();
 static PORTAL: OnceLock<Mutex<Option<reqwest::Client>>> = OnceLock::new();
-static GENERIC: OnceLock<Mutex<Option<reqwest::Client>>> = OnceLock::new();
+static GENERIC: OnceLock<Mutex<HashMap<String, reqwest::Client>>> = OnceLock::new();
 static SOCKS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn net_lock() -> &'static Mutex<NetworkSettings> {
@@ -31,8 +32,8 @@ fn portal_lock() -> &'static Mutex<Option<reqwest::Client>> {
     PORTAL.get_or_init(|| Mutex::new(None))
 }
 
-fn generic_lock() -> &'static Mutex<Option<reqwest::Client>> {
-    GENERIC.get_or_init(|| Mutex::new(None))
+fn generic_lock() -> &'static Mutex<HashMap<String, reqwest::Client>> {
+    GENERIC.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn socks_lock() -> &'static Mutex<Option<String>> {
@@ -49,7 +50,7 @@ pub fn set_socks_proxy(url: Option<String>) {
         *g = None;
     }
     if let Ok(mut g) = generic_lock().lock() {
-        *g = None;
+        g.clear();
     }
 }
 
@@ -79,7 +80,7 @@ pub fn apply_network_settings(settings: &NetworkSettings) {
         *g = None;
     }
     if let Ok(mut g) = generic_lock().lock() {
-        *g = None;
+        g.clear();
     }
     info!(
         dns = settings.dns_mode.label(),
@@ -118,23 +119,26 @@ pub fn shared_http() -> Result<reqwest::Client> {
 }
 
 /// Generic app HTTP (images / metadata) — same DNS prefs, shorter timeouts.
-pub fn app_http(_user_agent: &str, timeout_secs: u64) -> Result<reqwest::Client> {
-    let mut slot = generic_lock()
+/// One cached client per User-Agent (some CDNs gate art/metadata on the UA).
+pub fn app_http(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Client> {
+    let timeout = timeout_secs.max(14);
+    let key = format!("{user_agent}\u{0}{timeout}");
+    let mut cache = generic_lock()
         .lock()
         .map_err(|_| ProviderError::Message("http client lock poisoned".into()))?;
-    if let Some(c) = slot.as_ref() {
+    if let Some(c) = cache.get(&key) {
         return Ok(c.clone());
     }
     let net = current_network_settings();
     let client = build_client(
-        "FluxPlay/0.2 (+catalog; images; metadata)",
-        Duration::from_secs(timeout_secs.max(14)),
+        user_agent,
+        Duration::from_secs(timeout),
         Duration::from_secs(8),
         true,
         &net,
     )?;
-    debug!("shared app HTTP client initialized");
-    *slot = Some(client.clone());
+    debug!(ua = %user_agent, timeout_secs = timeout, "app HTTP client initialized");
+    cache.insert(key, client.clone());
     Ok(client)
 }
 
