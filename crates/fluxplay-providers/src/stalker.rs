@@ -1,6 +1,8 @@
 //! Stalker Middleware (MAG / portal.php) client — handshake + channel list.
 
-use fluxplay_core::models::{Channel, ContentKind, MediaSource, PlaylistBundle, SourceKind};
+use fluxplay_core::models::{
+    Category, Channel, ContentKind, MediaSource, PlaylistBundle, SourceKind,
+};
 use fluxplay_core::protocol::StreamScheme;
 use fluxplay_core::Stopwatch;
 use serde_json::Value;
@@ -291,6 +293,32 @@ impl StalkerClient {
             });
         }
 
+        // Live categories scoped to this portal: genre id → title from
+        // `get_genres`, plus any `genre_title` the genre list missed.
+        // Sorted by title — a HashMap order must not reshuffle the sidebar.
+        let mut categories: Vec<Category> = genres
+            .iter()
+            .map(|(gid, title)| Category {
+                id: gid.clone(),
+                name: title.clone(),
+                content: ContentKind::Live,
+                source_id: Some(self.source_id),
+            })
+            .collect();
+        for ch in &channels {
+            if let Some(g) = &ch.group {
+                if !categories.iter().any(|c| &c.name == g) {
+                    categories.push(Category {
+                        id: g.clone(),
+                        name: g.clone(),
+                        content: ContentKind::Live,
+                        source_id: Some(self.source_id),
+                    });
+                }
+            }
+        }
+        categories.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+
         info!(
             source_id = %self.source_id,
             channels = channels.len(),
@@ -298,6 +326,7 @@ impl StalkerClient {
         );
         Ok(PlaylistBundle {
             channels,
+            categories,
             ..Default::default()
         })
     }

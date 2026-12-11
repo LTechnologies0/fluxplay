@@ -427,6 +427,7 @@ impl XtreamClient {
                         id: c.category_id,
                         name: c.category_name,
                         content: ContentKind::Live,
+                        source_id: Some(self.source_id),
                     });
                 }
             }
@@ -440,6 +441,7 @@ impl XtreamClient {
                         id: c.category_id,
                         name: c.category_name,
                         content: ContentKind::Vod,
+                        source_id: Some(self.source_id),
                     });
                 }
             }
@@ -453,6 +455,7 @@ impl XtreamClient {
                         id: c.category_id,
                         name: c.category_name,
                         content: ContentKind::Series,
+                        source_id: Some(self.source_id),
                     });
                 }
             }

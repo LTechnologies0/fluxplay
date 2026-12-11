@@ -4,7 +4,7 @@ use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::models::{CatchupInfo, Channel, ContentKind, PlaylistBundle};
+use crate::models::{Category, CatchupInfo, Channel, ContentKind, PlaylistBundle};
 use crate::protocol::StreamScheme;
 use crate::Stopwatch;
 
@@ -113,8 +113,25 @@ pub fn parse_m3u(body: &str, source_id: Option<Uuid>) -> Result<PlaylistBundle> 
         info!(channels = channels.len(), "parse_m3u done");
     }
 
+    // Live categories are the distinct group titles, scoped to this
+    // playlist: two panels can both carry a « Sport » group.
+    let mut categories: Vec<Category> = Vec::new();
+    for ch in &channels {
+        if let Some(g) = &ch.group {
+            if !categories.iter().any(|c| &c.name == g) {
+                categories.push(Category {
+                    id: g.clone(),
+                    name: g.clone(),
+                    content: ContentKind::Live,
+                    source_id,
+                });
+            }
+        }
+    }
+
     Ok(PlaylistBundle {
         channels,
+        categories,
         ..Default::default()
     })
 }
@@ -284,6 +301,19 @@ http://cdn.example.com/bein.ts
         assert_eq!(bundle.channels[0].name, "TF1");
         assert_eq!(bundle.channels[0].group.as_deref(), Some("France"));
         assert_eq!(bundle.channels[0].tvg_id.as_deref(), Some("tf1.fr"));
+        // Group titles become live categories of this playlist.
+        assert_eq!(
+            bundle
+                .categories
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["France", "Sport"]
+        );
+        assert!(bundle.categories.iter().all(|c| c.source_id.is_none()));
+        let sid = uuid::Uuid::new_v4();
+        let bundle = parse_m3u(body, Some(sid)).unwrap();
+        assert!(bundle.categories.iter().all(|c| c.source_id == Some(sid)));
     }
 
     #[test]

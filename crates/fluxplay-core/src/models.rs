@@ -177,6 +177,59 @@ pub struct Category {
     pub id: String,
     pub name: String,
     pub content: ContentKind,
+    /// Profile this category row belongs to. Category ids (and live group
+    /// names) collide across panels, so identity is `(source_id, id)`.
+    /// `None` only for legacy/unscoped rows (old payloads without the field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
+}
+
+impl Category {
+    /// Key the browse filter matches items against: the group *name* for
+    /// Live (channels carry the name, not the panel category id), the
+    /// category *id* for VOD / series.
+    pub fn browse_key(&self) -> &str {
+        if self.content == ContentKind::Live {
+            &self.name
+        } else {
+            &self.id
+        }
+    }
+
+    pub fn selection(&self) -> CategorySelection {
+        CategorySelection {
+            source_id: self.source_id,
+            id: self.browse_key().to_string(),
+        }
+    }
+}
+
+/// A category selection scoped to its profile: `id` is the browse key
+/// (group name for Live, category id for VOD/series) and `source_id` the
+/// profile it came from. `source_id: None` is the legacy unscoped form and
+/// matches the key on every profile; `None` *selection* means « Toutes ».
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CategorySelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
+    pub id: String,
+}
+
+impl CategorySelection {
+    pub fn new(source_id: Option<Uuid>, id: impl Into<String>) -> Self {
+        Self {
+            source_id,
+            id: id.into(),
+        }
+    }
+
+    /// True when an item of profile `source` under key `key` falls in this
+    /// selection. A scoped selection never leaks to another profile sharing
+    /// the same key; an unscoped (legacy) one matches any profile.
+    pub fn matches(&self, source: Option<Uuid>, key: Option<&str>) -> bool {
+        key == Some(self.id.as_str())
+            && (self.source_id.is_none() || self.source_id == source)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -315,13 +368,34 @@ impl PlaylistBundle {
         groups
     }
 
-    pub fn live_in_group<'a>(&'a self, group: Option<&str>) -> Vec<&'a Channel> {
+    /// Distinct `(profile, group name)` pairs — the scoped live categories.
+    /// Two panels may both have a « Sport » group; they stay two entries.
+    pub fn group_selections(&self) -> Vec<CategorySelection> {
+        let mut out: Vec<CategorySelection> = Vec::new();
+        for c in &self.channels {
+            if c.kind != ContentKind::Live {
+                continue;
+            }
+            let Some(g) = &c.group else { continue };
+            let sel = CategorySelection::new(c.source_id, g.clone());
+            if !out.contains(&sel) {
+                out.push(sel);
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.source_id.cmp(&b.source_id)));
+        out
+    }
+
+    pub fn live_in_group<'a>(
+        &'a self,
+        group: Option<&CategorySelection>,
+    ) -> Vec<&'a Channel> {
         self.channels
             .iter()
             .filter(|c| c.kind == ContentKind::Live)
             .filter(|c| match group {
-                None | Some("Tous") => true,
-                Some(g) => c.group.as_deref() == Some(g),
+                None => true,
+                Some(sel) => sel.matches(c.source_id, c.group.as_deref()),
             })
             .collect()
     }
@@ -1059,6 +1133,82 @@ impl GpuTier {
     }
 }
 
+/// Scoped favorite identity: a channel id *and* the profile it belongs to.
+/// Channel ids collide across panels (same numeric id, other titles), so a
+/// bare id is ambiguous once several profiles are enabled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FavoriteRef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
+}
+
+/// One favorite.
+///
+/// Serde `untagged` (tried in order, content buffered — serde 1.0.229
+/// `enum_untagged`): a scoped favorite is the JSON object
+/// `{"id": "...", "source_id": "..."}`, a legacy one the bare string
+/// `"..."` written by older versions. Old `settings.json` / `favorites.json`
+/// files (plain string arrays) therefore still deserialize, and legacy
+/// entries keep matching by id alone on every profile, exactly as before.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FavoriteId {
+    Scoped(FavoriteRef),
+    Legacy(String),
+}
+
+impl FavoriteId {
+    pub fn scoped(id: impl Into<String>, source_id: Option<Uuid>) -> Self {
+        Self::Scoped(FavoriteRef {
+            id: id.into(),
+            source_id,
+        })
+    }
+
+    pub fn legacy(id: impl Into<String>) -> Self {
+        Self::Legacy(id.into())
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Scoped(r) => &r.id,
+            Self::Legacy(s) => s,
+        }
+    }
+
+    /// Owning profile for a scoped favorite; `None` for legacy entries
+    /// (and for a scoped entry recorded without a known profile).
+    pub fn source_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Scoped(r) => r.source_id,
+            Self::Legacy(_) => None,
+        }
+    }
+
+    /// True when this entry marks channel `id` of profile `source`.
+    /// Legacy (or profile-less scoped) entries match by id alone — the
+    /// pre-scoping behaviour, kept so old favorites keep showing.
+    pub fn matches(&self, id: &str, source: Option<Uuid>) -> bool {
+        if self.id() != id {
+            return false;
+        }
+        match self.source_id() {
+            Some(s) => source == Some(s),
+            None => true,
+        }
+    }
+
+    /// Rewrite the owning profile (profile import assigns a fresh UUID).
+    pub fn remap_source(&mut self, old: Uuid, new: Uuid) {
+        if let Self::Scoped(r) = self {
+            if r.source_id == Some(old) {
+                r.source_id = Some(new);
+            }
+        }
+    }
+}
+
 /// Missing fields take the values of `Default`: one absent key must not reset
 /// the whole settings block (and the favorites with it).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1116,7 +1266,7 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub tonemap_hdr: bool,
     #[serde(default)]
-    pub favorites: Vec<String>,
+    pub favorites: Vec<FavoriteId>,
     /// OMDb API key (IMDb gateway). Env `OMDB_API_KEY` overrides when set.
     #[serde(default)]
     pub omdb_api_key: String,
@@ -1189,18 +1339,162 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub fn toggle_favorite(&mut self, channel_id: &str) {
-        if let Some(i) = self.favorites.iter().position(|f| f == channel_id) {
+    /// Toggle the favorite for channel `channel_id` *of profile*
+    /// `source_id`. New entries are written scoped to that profile (a
+    /// known profile is required — without one the legacy bare-id form is
+    /// kept). Toggling a channel shown as favorite removes the entry that
+    /// made it match (legacy entry included); toggling the same id on
+    /// another profile adds a distinct scoped entry.
+    pub fn toggle_favorite(&mut self, channel_id: &str, source_id: Option<Uuid>) {
+        if let Some(i) = self
+            .favorites
+            .iter()
+            .position(|f| f.matches(channel_id, source_id))
+        {
             self.favorites.remove(i);
-            debug!(%channel_id, favorite = false, "toggle_favorite");
+            debug!(%channel_id, ?source_id, favorite = false, "toggle_favorite");
         } else {
-            self.favorites.push(channel_id.to_string());
-            debug!(%channel_id, favorite = true, "toggle_favorite");
+            let fav = match source_id {
+                Some(s) => FavoriteId::scoped(channel_id, Some(s)),
+                None => FavoriteId::legacy(channel_id),
+            };
+            self.favorites.push(fav);
+            debug!(%channel_id, ?source_id, favorite = true, "toggle_favorite");
         }
     }
 
-    pub fn is_favorite(&self, channel_id: &str) -> bool {
-        self.favorites.iter().any(|f| f == channel_id)
+    pub fn is_favorite(&self, channel_id: &str, source_id: Option<Uuid>) -> bool {
+        self.favorites
+            .iter()
+            .any(|f| f.matches(channel_id, source_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn category_without_source_id_still_deserializes() {
+        // Payload written before `Category` knew its profile.
+        let old = r#"{"id":"42","name":"Films FR","content":"vod"}"#;
+        let cat: Category = serde_json::from_str(old).unwrap();
+        assert_eq!(cat.id, "42");
+        assert_eq!(cat.source_id, None);
+        assert_eq!(cat.browse_key(), "42");
+        // ... and inside a whole bundle payload.
+        let bundle: PlaylistBundle =
+            serde_json::from_str(r#"{"channels":[],"categories":[{"id":"7","name":"Sport","content":"live"}],"vod":[],"series":[],"epg":[]}"#)
+                .unwrap();
+        assert_eq!(bundle.categories[0].source_id, None);
+        assert_eq!(bundle.categories[0].browse_key(), "Sport");
+    }
+
+    #[test]
+    fn category_selection_scopes_by_profile() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let sel = CategorySelection::new(Some(a), "42");
+        assert!(sel.matches(Some(a), Some("42")));
+        assert!(!sel.matches(Some(b), Some("42")));
+        assert!(!sel.matches(None, Some("42")));
+        // Legacy unscoped selection matches the key on any profile.
+        let unscoped = CategorySelection::new(None, "42");
+        assert!(unscoped.matches(Some(b), Some("42")));
+        assert!(unscoped.matches(None, Some("42")));
+        // Round-trip keeps the profile.
+        let raw = serde_json::to_string(&sel).unwrap();
+        assert_eq!(serde_json::from_str::<CategorySelection>(&raw).unwrap(), sel);
+    }
+
+    #[test]
+    fn same_category_id_on_two_profiles_stays_distinct() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let cats = [
+            Category {
+                id: "42".into(),
+                name: "Films A".into(),
+                content: ContentKind::Vod,
+                source_id: Some(a),
+            },
+            Category {
+                id: "42".into(),
+                name: "Films B".into(),
+                content: ContentKind::Vod,
+                source_id: Some(b),
+            },
+        ];
+        assert_ne!(cats[0].selection(), cats[1].selection());
+        assert!(cats[0].selection().matches(Some(a), Some("42")));
+        assert!(!cats[0].selection().matches(Some(b), Some("42")));
+    }
+
+    #[test]
+    fn legacy_favorites_still_read_and_match_by_id_alone() {
+        // `settings.json` / `favorites.json` written before scoping.
+        let favs: Vec<FavoriteId> = serde_json::from_str(r#"["tf1.fr","123"]"#).unwrap();
+        assert_eq!(favs, vec![FavoriteId::legacy("tf1.fr"), FavoriteId::legacy("123")]);
+        let settings = AppSettings {
+            favorites: favs,
+            ..Default::default()
+        };
+        let a = Uuid::new_v4();
+        assert!(settings.is_favorite("123", Some(a)));
+        assert!(settings.is_favorite("123", None));
+        assert!(!settings.is_favorite("999", Some(a)));
+    }
+
+    #[test]
+    fn scoped_favorite_round_trips_and_stays_on_its_profile() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let fav = FavoriteId::scoped("123", Some(a));
+        let raw = serde_json::to_string(&fav).unwrap();
+        assert!(raw.contains("\"source_id\""), "{raw}");
+        assert_eq!(serde_json::from_str::<FavoriteId>(&raw).unwrap(), fav);
+
+        let mut settings = AppSettings::default();
+        settings.toggle_favorite("123", Some(a));
+        assert!(settings.is_favorite("123", Some(a)));
+        // Same bare id on another panel is a different channel.
+        assert!(!settings.is_favorite("123", Some(b)));
+        assert!(!settings.is_favorite("123", None));
+        // Toggling the other panel adds its own scoped entry…
+        settings.toggle_favorite("123", Some(b));
+        assert!(settings.is_favorite("123", Some(a)));
+        assert!(settings.is_favorite("123", Some(b)));
+        assert_eq!(settings.favorites.len(), 2);
+        // …and toggling the first one off leaves the second untouched.
+        settings.toggle_favorite("123", Some(a));
+        assert!(!settings.is_favorite("123", Some(a)));
+        assert!(settings.is_favorite("123", Some(b)));
+    }
+
+    #[test]
+    fn toggling_a_legacy_favorite_removes_it() {
+        let a = Uuid::new_v4();
+        let mut settings = AppSettings {
+            favorites: vec![FavoriteId::legacy("123")],
+            ..Default::default()
+        };
+        settings.toggle_favorite("123", Some(a));
+        assert!(settings.favorites.is_empty());
+        // Without a known profile, new entries keep the legacy bare form.
+        settings.toggle_favorite("tf1.fr", None);
+        assert_eq!(settings.favorites, vec![FavoriteId::legacy("tf1.fr")]);
+    }
+
+    #[test]
+    fn favorite_remap_follows_profile_import() {
+        let old = Uuid::new_v4();
+        let new = Uuid::new_v4();
+        let mut fav = FavoriteId::scoped("123", Some(old));
+        fav.remap_source(old, new);
+        assert_eq!(fav, FavoriteId::scoped("123", Some(new)));
+        let mut legacy = FavoriteId::legacy("123");
+        legacy.remap_source(old, new);
+        assert_eq!(legacy, FavoriteId::legacy("123"));
     }
 }
 

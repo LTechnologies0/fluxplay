@@ -7,7 +7,7 @@ use std::path::Path;
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
-use fluxplay_core::models::MediaSource;
+use fluxplay_core::models::{FavoriteId, MediaSource};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
@@ -60,12 +60,14 @@ pub fn export_profile(source: &MediaSource, dest: &Path) -> Result<(), String> {
     let mut cat = File::open(&catalog).map_err(|e| format!("lecture catalog: {e}"))?;
     std::io::copy(&mut cat, &mut zip).map_err(|e| format!("copie catalog: {e}"))?;
 
-    // Include only favorites present in *this* source's catalog — favorites
-    // are global bare channel ids, so exporting the whole list would leak
-    // other panels' ids into this profile (and re-import them as matches here).
+    // Include this profile's favorites: scoped entries naming this source
+    // are exported as-is (even when another panel shares the channel id),
+    // legacy bare ids only when present in *this* source's catalog —
+    // exporting the whole list would leak other panels' ids into this
+    // profile (and re-import them as matches here).
     {
         let state = crate::storage::load();
-        let favs = favorites_in_catalog(&catalog, &state.settings.favorites);
+        let favs = favorites_for_source(&catalog, source.id, &state.settings.favorites);
         if !favs.is_empty() {
             let raw = serde_json::to_vec_pretty(&favs).unwrap_or_default();
             zip.start_file("favorites.json", opts)
@@ -180,6 +182,29 @@ pub fn import_profile(archive: &Path) -> Result<MediaSource, String> {
         unpacked += n;
     }
 
+    // Scoped favorites name the *old* profile id: point them at the new
+    // one. Legacy bare ids (archives exported before scoping) and scoped
+    // entries for other profiles are left untouched. A favorites file that
+    // does not parse is left as extracted rather than failing the import.
+    {
+        let fav_path = dest_dir.join("favorites.json");
+        if let Ok(raw) = fs::read_to_string(&fav_path) {
+            if let Ok(mut favs) = serde_json::from_str::<Vec<FavoriteId>>(&raw) {
+                let mut changed = false;
+                for f in &mut favs {
+                    let before = f.source_id();
+                    f.remap_source(old_id, new_id);
+                    changed |= before == Some(old_id);
+                }
+                if changed {
+                    if let Ok(out) = serde_json::to_vec_pretty(&favs) {
+                        let _ = fs::write(&fav_path, out);
+                    }
+                }
+            }
+        }
+    }
+
     // Rewrite source_id inside SQLite payloads is heavy; rows already tagged with old_id.
     // Remap source_id columns to new_id.
     remap_catalog_source_id(&crate::storage::profile_catalog_path(new_id), old_id, new_id)?;
@@ -189,31 +214,52 @@ pub fn import_profile(archive: &Path) -> Result<MediaSource, String> {
     Ok(manifest.source)
 }
 
-/// Keep only favorites whose channel id exists in this catalog. On any
-/// read failure keep the full list rather than silently dropping favorites.
-fn favorites_in_catalog(catalog: &Path, favorites: &[String]) -> Vec<String> {
+/// Favorites belonging to `source_id` for export:
+///
+/// - scoped to this source → kept (it *is* this profile's favorite, even
+///   if another panel shares the channel id — no catalog check needed);
+/// - scoped to another source → dropped (never leak across profiles);
+/// - legacy bare id / profile-less scoped → kept only when the channel id
+///   exists in this catalog (the pre-scoping rule), or when the catalog
+///   cannot be read / is empty — never silently drop on a read failure,
+///   but another profile's scoped entries are still excluded.
+fn favorites_for_source(
+    catalog: &Path,
+    source_id: Uuid,
+    favorites: &[FavoriteId],
+) -> Vec<FavoriteId> {
     if favorites.is_empty() {
         return Vec::new();
     }
+    let other_scoped = |f: &FavoriteId| match f {
+        FavoriteId::Scoped(r) => r.source_id.is_some_and(|s| s != source_id),
+        FavoriteId::Legacy(_) => false,
+    };
+    let keep_unverifiable: Vec<FavoriteId> =
+        favorites.iter().filter(|f| !other_scoped(f)).cloned().collect();
     let Ok(conn) = rusqlite::Connection::open(catalog) else {
-        return favorites.to_vec();
+        return keep_unverifiable;
     };
     let Ok(mut stmt) = conn.prepare("SELECT id FROM channels") else {
-        return favorites.to_vec();
+        return keep_unverifiable;
     };
     let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
-        return favorites.to_vec();
+        return keep_unverifiable;
     };
     let mut present: std::collections::HashSet<String> = std::collections::HashSet::new();
     for id in rows.flatten() {
         present.insert(id);
     }
     if present.is_empty() {
-        return favorites.to_vec();
+        return keep_unverifiable;
     }
     favorites
         .iter()
-        .filter(|f| present.contains(*f))
+        .filter(|f| match f {
+            FavoriteId::Scoped(r) if r.source_id == Some(source_id) => true,
+            FavoriteId::Scoped(r) if r.source_id.is_some() => false,
+            _ => present.contains(f.id()),
+        })
         .cloned()
         .collect()
 }

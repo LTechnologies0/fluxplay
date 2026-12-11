@@ -21,6 +21,8 @@ use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_XL, RADIUS_XXL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXS,
     TYPE_BODY_M, TYPE_LABEL_L, TYPE_LABEL_M, TYPE_TITLE_M,
 };
+use fluxplay_core::models::CategorySelection;
+
 use crate::app::{Message, PasteTarget};
 
 pub const LIST_PAGE: usize = 48;
@@ -975,7 +977,7 @@ pub fn category_sidebar<'a>(
     width: f32,
     title: &'a str,
     filter: &str,
-    entries: &'a [(String, String, bool, usize)],
+    entries: &'a [(Option<CategorySelection>, String, bool, usize)],
     scroll_y: f32,
     view_h: f32,
 ) -> Element<'a, Message> {
@@ -1045,7 +1047,7 @@ pub fn category_sidebar<'a>(
 pub fn category_chips<'a>(
     ui: UiTheme,
     filter: &str,
-    entries: &'a [(String, String, bool, usize)],
+    entries: &'a [(Option<CategorySelection>, String, bool, usize)],
 ) -> Element<'a, Message> {
     use crate::theme::TOUCH_TARGET;
     let strip_h = TOUCH_TARGET + 8.0;

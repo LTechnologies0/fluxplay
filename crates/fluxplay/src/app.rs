@@ -2,9 +2,9 @@ use chrono::Local;
 #[cfg(target_os = "android")]
 use fluxplay_core::models::AndroidPresentPref;
 use fluxplay_core::models::{
-    AccentPreset, AppSettings, AspectPref, Channel, ContentKind,
-    DeinterlacePref, FpsCapPref, MediaSource, NetworkSettings, PlaylistBundle, PlayerBackendPref,
-    SeriesItem, SourceKind, ThemeMode, UpscalePref, VodItem,
+    AccentPreset, AppSettings, AspectPref, CategorySelection, Channel, ContentKind,
+    DeinterlacePref, FavoriteId, FpsCapPref, MediaSource, NetworkSettings, PlaylistBundle,
+    PlayerBackendPref, SeriesItem, SourceKind, ThemeMode, UpscalePref, VodItem,
 };
 use std::sync::Arc;
 use fluxplay_player::{
@@ -157,10 +157,13 @@ struct FluxPlay {
     bundle: PlaylistBundle,
     tab: Tab,
     search: String,
-    selected_group: Option<String>,
+    /// Live category selection (profile + group name); `None` = toutes.
+    selected_group: Option<CategorySelection>,
     selected_channel: Option<String>,
-    selected_vod_category: Option<String>,
-    selected_series_category: Option<String>,
+    /// VOD / series category selections (profile + category id);
+    /// `None` = toutes.
+    selected_vod_category: Option<CategorySelection>,
+    selected_series_category: Option<CategorySelection>,
     series_detail: Option<SeriesItem>,
     vod_detail: Option<VodItem>,
     /// Full IMDb/OMDb credits fetch in flight for the open detail page.
@@ -314,7 +317,7 @@ struct FluxPlay {
     cat_view_h: f32,
     cat_slice: (usize, usize),
     /// Cached sidebar rows — rebuilt on tab / filter / catalog, not on content scroll.
-    cat_entries: Vec<(String, String, bool, usize)>,
+    cat_entries: Vec<(Option<CategorySelection>, String, bool, usize)>,
     /// Coalesce ImageLoaded → one iced view refresh per burst (fast scroll).
     pending_images: Vec<(String, Option<Uuid>, Vec<u8>)>,
     image_flush_armed: bool,
@@ -564,7 +567,8 @@ pub(crate) enum Message {
     /// Desktop rfd file picker result; Android uses SAF (`SafResult`) instead.
     #[cfg(not(target_os = "android"))]
     PlaylistFilePicked(Option<String>),
-    ToggleFavorite(String),
+    /// `(channel id, profile)`: ids overlap across panels.
+    ToggleFavorite(String, Option<Uuid>),
     CycleBackend,
     ToggleHwdec,
     ToggleLowLatency,
@@ -591,12 +595,12 @@ pub(crate) enum Message {
     EpgFetched(Uuid, Vec<fluxplay_core::models::EpgProgramme>),
     /// `sources`: profiles that answered (their old items of the category are replaced).
     VodCategoryLoaded {
-        category_id: String,
+        category: CategorySelection,
         sources: Vec<Uuid>,
         result: Result<Vec<VodItem>, String>,
     },
     SeriesCategoryLoaded {
-        category_id: String,
+        category: CategorySelection,
         sources: Vec<Uuid>,
         result: Result<Vec<SeriesItem>, String>,
     },
@@ -615,7 +619,8 @@ pub(crate) enum Message {
         patch: Option<crate::metadata::MetaPatch>,
     },
     CatFilterChanged(String),
-    SelectBrowseCategory(String),
+    /// `None` = « Toutes »; otherwise the profile-scoped category.
+    SelectBrowseCategory(Option<CategorySelection>),
     /// Reserved: pagination UI before virtual scroll (`browser::load_more_btn`).
     #[allow(dead_code)]
     LoadMore,
@@ -822,8 +827,8 @@ impl FluxPlay {
             search: String::new(),
             selected_group: None,
             selected_channel: None,
-            selected_vod_category: Some("*".into()),
-            selected_series_category: Some("*".into()),
+            selected_vod_category: None,
+            selected_series_category: None,
             series_detail: None,
             vod_detail: None,
             detail_meta_loading: false,
@@ -1336,7 +1341,7 @@ impl FluxPlay {
         ui: UiTheme,
         m: LayoutMetrics,
         title: &'a str,
-        entries: &'a [(String, String, bool, usize)],
+        entries: &'a [(Option<CategorySelection>, String, bool, usize)],
         content: Element<'a, Message>,
     ) -> Element<'a, Message> {
         if m.cat_w <= 1.0 {
@@ -2180,10 +2185,10 @@ impl FluxPlay {
                 }
                 // Always land on All when opening VOD / Series (predictable browse).
                 if tab == Tab::Vod {
-                    self.selected_vod_category = Some("*".into());
+                    self.selected_vod_category = None;
                 }
                 if tab == Tab::Series {
-                    self.selected_series_category = Some("*".into());
+                    self.selected_series_category = None;
                 }
                 let mut tasks = vec![
                     self.rebuild_browse_index(),
@@ -2369,53 +2374,51 @@ impl FluxPlay {
                 self.cat_view_h = view_h;
                 self.cat_slice = key;
             }
-            Message::SelectBrowseCategory(id) => {
+            Message::SelectBrowseCategory(sel) => {
                 self.list_limit = LIST_PAGE;
                 let task = match self.tab {
                     Tab::Live => {
-                        self.selected_group = if id == "*" {
-                            None
-                        } else {
-                            Some(id)
-                        };
+                        self.selected_group = sel;
                         Task::batch([
                             self.rebuild_browse_index(),
                             self.fetch_epg_for_visible_task(),
                         ])
                     }
                     Tab::Vod => {
-                        self.selected_vod_category = Some(id.clone());
+                        self.selected_vod_category = sel.clone();
                         self.vod_detail = None;
                         self.detail_meta_loading = false;
                         let idx = self.rebuild_browse_index();
-                        let follow = if id == "*"
-                            || self
-                                .bundle
-                                .vod
-                                .iter()
-                                .any(|v| v.category_id.as_deref() == Some(id.as_str()))
-                        {
-                            self.refresh_browse_art()
-                        } else {
-                            self.load_vod_category_task(id)
+                        let follow = match &sel {
+                            None => self.refresh_browse_art(),
+                            Some(want) => {
+                                if self.bundle.vod.iter().any(|v| {
+                                    want.matches(v.source_id, v.category_id.as_deref())
+                                }) {
+                                    self.refresh_browse_art()
+                                } else {
+                                    self.load_vod_category_task(want.clone())
+                                }
+                            }
                         };
                         Task::batch([idx, follow])
                     }
                     Tab::Series => {
-                        self.selected_series_category = Some(id.clone());
+                        self.selected_series_category = sel.clone();
                         self.series_detail = None;
                         self.detail_meta_loading = false;
                         let idx = self.rebuild_browse_index();
-                        let follow = if id == "*"
-                            || self
-                                .bundle
-                                .series
-                                .iter()
-                                .any(|s| s.category_id.as_deref() == Some(id.as_str()))
-                        {
-                            self.refresh_browse_art()
-                        } else {
-                            self.load_series_category_task(id)
+                        let follow = match &sel {
+                            None => self.refresh_browse_art(),
+                            Some(want) => {
+                                if self.bundle.series.iter().any(|s| {
+                                    want.matches(s.source_id, s.category_id.as_deref())
+                                }) {
+                                    self.refresh_browse_art()
+                                } else {
+                                    self.load_series_category_task(want.clone())
+                                }
+                            }
                         };
                         Task::batch([idx, follow])
                     }
@@ -4684,9 +4687,13 @@ impl FluxPlay {
                 let id = src.id;
                 let fav_path = crate::storage::profile_dir(id).join("favorites.json");
                 if let Ok(raw) = std::fs::read_to_string(&fav_path) {
-                    if let Ok(favs) = serde_json::from_str::<Vec<String>>(&raw) {
+                    // Scoped entries were already remapped to the new
+                    // profile id by the import; legacy bare ids from old
+                    // archives deserialize as `Legacy` and keep matching
+                    // by id alone.
+                    if let Ok(favs) = serde_json::from_str::<Vec<FavoriteId>>(&raw) {
                         for f in favs {
-                            if !self.settings.favorites.iter().any(|x| x == &f) {
+                            if !self.settings.favorites.contains(&f) {
                                 self.settings.favorites.push(f);
                             }
                         }
@@ -4716,12 +4723,8 @@ impl FluxPlay {
                         if self.selected_group.is_none() {
                             self.selected_group = pick_default_live_group(&self.bundle);
                         }
-                        if self.selected_vod_category.is_none() {
-                            self.selected_vod_category = Some("*".into());
-                        }
-                        if self.selected_series_category.is_none() {
-                            self.selected_series_category = Some("*".into());
-                        }
+                        // `None` already means « Toutes » for VOD/series —
+                        // nothing to seed (kept explicit for symmetry).
                         let enabled_ids: Vec<Uuid> = self
                             .sources
                             .iter()
@@ -5070,8 +5073,8 @@ impl FluxPlay {
             }
             #[cfg(not(target_os = "android"))]
             Message::PlaylistFilePicked(None) => {}
-            Message::ToggleFavorite(id) => {
-                self.settings.toggle_favorite(&id);
+            Message::ToggleFavorite(id, source_id) => {
+                self.settings.toggle_favorite(&id, source_id);
                 self.persist();
                 if self.tab == Tab::Favorites {
                     return Task::batch([
@@ -5328,17 +5331,17 @@ impl FluxPlay {
                 }
             }
             Message::VodCategoryLoaded {
-                category_id,
+                category,
                 sources,
                 result,
             } => {
                 // The user may have moved on: merge the items, but only report on
                 // (and redraw) the category still on screen.
-                let current = self.selected_vod_category.as_deref() == Some(category_id.as_str());
+                let current = self.selected_vod_category.as_ref() == Some(&category);
                 match result {
                     Ok(items) => {
                         self.bundle.vod.retain(|v| {
-                            v.category_id.as_deref() != Some(&category_id)
+                            !category.matches(v.source_id, v.category_id.as_deref())
                                 || !v.source_id.is_some_and(|s| sources.contains(&s))
                         });
                         let n = items.len();
@@ -5356,16 +5359,15 @@ impl FluxPlay {
                 }
             }
             Message::SeriesCategoryLoaded {
-                category_id,
+                category,
                 sources,
                 result,
             } => {
-                let current =
-                    self.selected_series_category.as_deref() == Some(category_id.as_str());
+                let current = self.selected_series_category.as_ref() == Some(&category);
                 match result {
                     Ok(items) => {
                         self.bundle.series.retain(|s| {
-                            s.category_id.as_deref() != Some(&category_id)
+                            !category.matches(s.source_id, s.category_id.as_deref())
                                 || !s.source_id.is_some_and(|id| sources.contains(&id))
                         });
                         let n = items.len();
@@ -6266,7 +6268,7 @@ impl FluxPlay {
                     .channels
                     .iter()
                     .enumerate()
-                    .filter(|(_, c)| self.settings.is_favorite(&c.id))
+                    .filter(|(_, c)| self.settings.is_favorite(&c.id, c.source_id))
                     .map(|(i, _)| i)
                     .collect(),
             );
@@ -6289,9 +6291,7 @@ impl FluxPlay {
         // Identity: full catalog order — no allocation, instant ready for 1M titles.
         if q.is_empty() && lang.is_none() {
             match self.tab {
-                Tab::Vod
-                    if matches!(self.selected_vod_category.as_deref(), None | Some("*")) =>
-                {
+                Tab::Vod if self.selected_vod_category.is_none() => {
                     self.browse_index = BrowseIndex::identity(self.bundle.vod.len());
                     self.finish_browse_index_rebuild();
                     return Task::batch([
@@ -6299,9 +6299,7 @@ impl FluxPlay {
                         self.refresh_browse_art(),
                     ]);
                 }
-                Tab::Series
-                    if matches!(self.selected_series_category.as_deref(), None | Some("*")) =>
-                {
+                Tab::Series if self.selected_series_category.is_none() => {
                     self.browse_index = BrowseIndex::identity(self.bundle.series.len());
                     self.finish_browse_index_rebuild();
                     return Task::batch([
@@ -6309,7 +6307,7 @@ impl FluxPlay {
                         self.refresh_browse_art(),
                     ]);
                 }
-                Tab::Live if matches!(self.selected_group.as_deref(), None | Some("Tous") | Some("*")) =>
+                Tab::Live if self.selected_group.is_none() =>
                 {
                     // Live-only contiguous catalog → identity; mixed → cheap index of Live kinds.
                     let all_live = self
@@ -6349,14 +6347,15 @@ impl FluxPlay {
         let series_cat = self.selected_series_category.clone();
 
         // Slim rows: avoid cloning titles when we only need category / id match.
-        let live_rows: Vec<(usize, String, Option<String>)> = if matches!(tab, Tab::Live) {
-            self.bundle
-                .channels
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.kind == ContentKind::Live)
-                .map(|(i, c)| (i, c.name.clone(), c.group.clone()))
-                .collect()
+        let live_rows: Vec<(usize, String, Option<String>, Option<Uuid>)> =
+            if matches!(tab, Tab::Live) {
+                self.bundle
+                    .channels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.kind == ContentKind::Live)
+                    .map(|(i, c)| (i, c.name.clone(), c.group.clone(), c.source_id))
+                    .collect()
         } else {
             Vec::new()
         };
@@ -6480,19 +6479,24 @@ impl FluxPlay {
         self.cat_entries.clear();
         match self.tab {
             Tab::Live => {
-                let cats: Vec<(String, String)> = {
+                // Each entry carries its profile: two panels can both have
+                // a « Sport » group, and selecting one must not show the other.
+                let cats: Vec<(CategorySelection, String)> = {
                     let cats = self.filtered_categories(ContentKind::Live);
                     if cats.is_empty() && !self.settings.only_pref_lang {
                         self.bundle
-                            .group_names()
+                            .group_selections()
                             .into_iter()
                             .take(CAT_PAGE)
-                            .map(|n| (n.clone(), crate::names::category_label(&n)))
+                            .map(|s| {
+                                let label = crate::names::category_label(&s.id);
+                                (s, label)
+                            })
                             .collect()
                     } else {
                         cats.into_iter()
                             .take(CAT_PAGE)
-                            .map(|c| (c.name.clone(), crate::names::category_label(&c.name)))
+                            .map(|c| (c.selection(), crate::names::category_label(&c.name)))
                             .collect()
                     }
                 };
@@ -6503,52 +6507,50 @@ impl FluxPlay {
                     self.bundle.channels.len()
                 };
                 self.cat_entries
-                    .push(("*".into(), "Toutes".into(), all_active, all_count));
-                for (id, name) in cats {
-                    // `selected_group` holds the raw group name (the id), not its label.
-                    let active = self.selected_group.as_deref() == Some(id.as_str());
-                    self.cat_entries.push((id, name, active, 0));
+                    .push((None, "Toutes".into(), all_active, all_count));
+                for (sel, name) in cats {
+                    let active = self.selected_group.as_ref() == Some(&sel);
+                    self.cat_entries.push((Some(sel), name, active, 0));
                 }
             }
             Tab::Vod => {
-                let cats: Vec<(String, String)> = self
+                let cats: Vec<(CategorySelection, String)> = self
                     .filtered_categories(ContentKind::Vod)
                     .into_iter()
                     .take(CAT_PAGE)
-                    .map(|c| (c.id.clone(), crate::names::category_label(&c.name)))
+                    .map(|c| (c.selection(), crate::names::category_label(&c.name)))
                     .collect();
-                let all_active = matches!(self.selected_vod_category.as_deref(), None | Some("*"));
+                let all_active = self.selected_vod_category.is_none();
                 let all_count = if self.lang_filter_on() {
                     0
                 } else {
                     self.bundle.vod.len()
                 };
                 self.cat_entries
-                    .push(("*".into(), "Toutes".into(), all_active, all_count));
-                for (id, name) in cats {
-                    let active = self.selected_vod_category.as_deref() == Some(id.as_str());
-                    self.cat_entries.push((id, name, active, 0));
+                    .push((None, "Toutes".into(), all_active, all_count));
+                for (sel, name) in cats {
+                    let active = self.selected_vod_category.as_ref() == Some(&sel);
+                    self.cat_entries.push((Some(sel), name, active, 0));
                 }
             }
             Tab::Series => {
-                let cats: Vec<(String, String)> = self
+                let cats: Vec<(CategorySelection, String)> = self
                     .filtered_categories(ContentKind::Series)
                     .into_iter()
                     .take(CAT_PAGE)
-                    .map(|c| (c.id.clone(), crate::names::category_label(&c.name)))
+                    .map(|c| (c.selection(), crate::names::category_label(&c.name)))
                     .collect();
-                let all_active =
-                    matches!(self.selected_series_category.as_deref(), None | Some("*"));
+                let all_active = self.selected_series_category.is_none();
                 let all_count = if self.lang_filter_on() {
                     0
                 } else {
                     self.bundle.series.len()
                 };
                 self.cat_entries
-                    .push(("*".into(), "Toutes".into(), all_active, all_count));
-                for (id, name) in cats {
-                    let active = self.selected_series_category.as_deref() == Some(id.as_str());
-                    self.cat_entries.push((id, name, active, 0));
+                    .push((None, "Toutes".into(), all_active, all_count));
+                for (sel, name) in cats {
+                    let active = self.selected_series_category.as_ref() == Some(&sel);
+                    self.cat_entries.push((Some(sel), name, active, 0));
                 }
             }
             _ => {}
@@ -7215,7 +7217,7 @@ impl FluxPlay {
     fn fetch_epg_for_visible_task(&self) -> Task<Message> {
         let chans: Vec<(String, Option<Uuid>)> = self
             .bundle
-            .live_in_group(self.selected_group.as_deref())
+            .live_in_group(self.selected_group.as_ref())
             .into_iter()
             .take(12)
             .map(|c| (c.id.clone(), c.source_id))
@@ -7253,7 +7255,7 @@ impl FluxPlay {
     // FLUXPLAY_AUTO_PLAY is honored in the desktop window-open path only.
     #[cfg(not(target_os = "android"))]
     fn pick_autoplay_channel(&self) -> Option<Channel> {
-        let group = self.selected_group.as_deref();
+        let group = self.selected_group.as_ref();
         self.bundle
             .live_in_group(group)
             .into_iter()
@@ -7351,12 +7353,19 @@ impl FluxPlay {
             .collect()
     }
 
-    fn load_vod_category_task(&self, category_id: String) -> Task<Message> {
-        let srcs = self.xtream_sources();
+    fn load_vod_category_task(&self, category: CategorySelection) -> Task<Message> {
+        // A scoped category is asked to its own panel only; ids collide
+        // across panels, asking everyone would mix other profiles' films
+        // (possibly at the wrong URLs) into this selection.
+        let srcs: Vec<MediaSource> = self
+            .xtream_sources()
+            .into_iter()
+            .filter(|s| category.source_id.is_none_or(|want| want == s.id))
+            .collect();
         if srcs.is_empty() {
             return Task::none();
         }
-        let cid = category_id.clone();
+        let cid = category.id.clone();
         Task::perform(
             async move {
                 let mut items = Vec::new();
@@ -7380,7 +7389,7 @@ impl FluxPlay {
                 }
             },
             move |(sources, result)| Message::VodCategoryLoaded {
-                category_id,
+                category,
                 sources,
                 result,
             },
@@ -7393,16 +7402,16 @@ impl FluxPlay {
         match self.tab {
             Tab::Vod => format!(
                 "flux-vod-{}",
-                self.selected_vod_category.as_deref().unwrap_or("*")
+                selection_scroll_key(self.selected_vod_category.as_ref())
             ),
             Tab::Series if self.series_detail.is_some() => "flux-episodes".into(),
             Tab::Series => format!(
                 "flux-series-{}",
-                self.selected_series_category.as_deref().unwrap_or("*")
+                selection_scroll_key(self.selected_series_category.as_ref())
             ),
             Tab::Live => format!(
                 "flux-live-{}",
-                self.selected_group.as_deref().unwrap_or("*")
+                selection_scroll_key(self.selected_group.as_ref())
             ),
             Tab::Favorites => "flux-browse-fav".into(),
             _ => "flux-browse".into(),
@@ -7461,12 +7470,17 @@ impl FluxPlay {
         )
     }
 
-    fn load_series_category_task(&self, category_id: String) -> Task<Message> {
-        let srcs = self.xtream_sources();
+    fn load_series_category_task(&self, category: CategorySelection) -> Task<Message> {
+        // Scoped to its own panel only (see `load_vod_category_task`).
+        let srcs: Vec<MediaSource> = self
+            .xtream_sources()
+            .into_iter()
+            .filter(|s| category.source_id.is_none_or(|want| want == s.id))
+            .collect();
         if srcs.is_empty() {
             return Task::none();
         }
-        let cid = category_id.clone();
+        let cid = category.id.clone();
         Task::perform(
             async move {
                 let mut items = Vec::new();
@@ -7490,7 +7504,7 @@ impl FluxPlay {
                 }
             },
             move |(sources, result)| Message::SeriesCategoryLoaded {
-                category_id,
+                category,
                 sources,
                 result,
             },
@@ -8014,10 +8028,14 @@ impl FluxPlay {
             ContentKind::Vod => None,
             ContentKind::Live => {
                 let same = |c: &&Channel| c.id == cur.id && c.source_id == cur.source_id;
-                let mut list = self.bundle.live_in_group(self.selected_group.as_deref());
+                let mut list = self.bundle.live_in_group(self.selected_group.as_ref());
                 if !list.iter().any(same) {
                     // Started from favorites / recents / search: zap within its own group.
-                    list = self.bundle.live_in_group(cur.group.as_deref());
+                    let own = cur
+                        .group
+                        .as_ref()
+                        .map(|g| CategorySelection::new(cur.source_id, g.clone()));
+                    list = self.bundle.live_in_group(own.as_ref());
                 }
                 let idx = list.iter().position(same)? as i32;
                 let next = (idx + delta).rem_euclid(list.len() as i32) as usize;
@@ -8079,11 +8097,9 @@ impl FluxPlay {
             .iter()
             .filter(|c| c.content == kind)
             .map(|c| {
-                let key = if kind == ContentKind::Live {
-                    c.name.clone()
-                } else {
-                    c.id.clone()
-                };
+                // Keyed by (profile, browse key): the same category id on
+                // two panels can carry different declared languages.
+                let key = (c.source_id, c.browse_key().to_string());
                 (key, crate::names::parse_category(&c.name).lang)
             })
             .collect();
@@ -8115,7 +8131,7 @@ impl FluxPlay {
                 let Some(ch) = self.bundle.channels.get(bi) else {
                     continue;
                 };
-                let fav = self.settings.is_favorite(&ch.id);
+                let fav = self.settings.is_favorite(&ch.id, ch.source_id);
                 let subtitle = ch
                     .group
                     .as_deref()
@@ -8133,7 +8149,7 @@ impl FluxPlay {
                     crate::names::display_channel(&ch.name),
                     subtitle,
                     Message::PlayChannelId(ch.id.clone(), ch.source_id),
-                    Some((fav, Message::ToggleFavorite(ch.id.clone()))),
+                    Some((fav, Message::ToggleFavorite(ch.id.clone(), ch.source_id))),
                     ui,
                     self.selected_channel.as_deref() == Some(ch.id.as_str()),
                     thumb,
@@ -8161,9 +8177,8 @@ impl FluxPlay {
         let header = browser::content_header(
             ui,
             self.selected_group
-                .as_deref()
-                .filter(|g| !matches!(*g, "*" | "Tous"))
-                .map(crate::names::category_label)
+                .as_ref()
+                .map(|s| crate::names::category_label(&s.id))
                 .unwrap_or_else(|| "Toutes les chaînes".into()),
             format!("{total} chaînes · scroll virtuel"),
             &self.search,
@@ -8174,7 +8189,7 @@ impl FluxPlay {
 
         let scroll_id = format!(
             "flux-live-{}",
-            self.selected_group.as_deref().unwrap_or("*")
+            selection_scroll_key(self.selected_group.as_ref())
         );
         let content_h = browser::virtual_content_height(total, self.browse_view_h, row_h);
         let scroller = if total == 0 {
@@ -8283,16 +8298,16 @@ impl FluxPlay {
             }
         }
 
-        let selected = self.selected_vod_category.as_deref();
-        let cat_name = if matches!(selected, None | Some("*")) {
-            "Tous les films".into()
-        } else {
-            self.bundle
+        let selected = self.selected_vod_category.as_ref();
+        let cat_name = match selected {
+            None => "Tous les films".into(),
+            Some(sel) => self
+                .bundle
                 .categories
                 .iter()
-                .find(|c| c.content == ContentKind::Vod && Some(c.id.as_str()) == selected)
+                .find(|c| c.content == ContentKind::Vod && &c.selection() == sel)
                 .map(|c| crate::names::category_label(&c.name))
-                .unwrap_or_else(|| "Films".into())
+                .unwrap_or_else(|| "Films".into()),
         };
 
         let header = browser::content_header(
@@ -8306,7 +8321,7 @@ impl FluxPlay {
         );
         let scroll_id = format!(
             "flux-vod-{}",
-            self.selected_vod_category.as_deref().unwrap_or("*")
+            selection_scroll_key(self.selected_vod_category.as_ref())
         );
         let content_h =
             browser::virtual_content_height(n_rows, self.browse_view_h, row_h);
@@ -9013,16 +9028,16 @@ impl FluxPlay {
             }
         }
 
-        let selected = self.selected_series_category.as_deref();
-        let cat_name = if matches!(selected, None | Some("*")) {
-            "Toutes les séries".into()
-        } else {
-            self.bundle
+        let selected = self.selected_series_category.as_ref();
+        let cat_name = match selected {
+            None => "Toutes les séries".into(),
+            Some(sel) => self
+                .bundle
                 .categories
                 .iter()
-                .find(|c| c.content == ContentKind::Series && Some(c.id.as_str()) == selected)
+                .find(|c| c.content == ContentKind::Series && &c.selection() == sel)
                 .map(|c| crate::names::category_label(&c.name))
-                .unwrap_or_else(|| "Séries".into())
+                .unwrap_or_else(|| "Séries".into()),
         };
         let header = browser::content_header(
             ui,
@@ -9035,7 +9050,7 @@ impl FluxPlay {
         );
         let scroll_id = format!(
             "flux-series-{}",
-            self.selected_series_category.as_deref().unwrap_or("*")
+            selection_scroll_key(self.selected_series_category.as_ref())
         );
         let content_h =
             browser::virtual_content_height(n_rows, self.browse_view_h, row_h);
@@ -9095,7 +9110,7 @@ impl FluxPlay {
                     ch.name.clone(),
                     ch.group.clone().unwrap_or_else(|| "Live".into()),
                     Message::PlayChannelId(ch.id.clone(), ch.source_id),
-                    Some((true, Message::ToggleFavorite(ch.id.clone()))),
+                    Some((true, Message::ToggleFavorite(ch.id.clone(), ch.source_id))),
                     ui,
                     self.selected_channel.as_deref() == Some(ch.id.as_str()),
                     thumb,
@@ -9834,7 +9849,7 @@ impl FluxPlay {
                 .collect()
         } else {
             self.bundle
-                .live_in_group(self.selected_group.as_deref())
+                .live_in_group(self.selected_group.as_ref())
                 .into_iter()
                 .take(40)
                 .collect()
@@ -10186,16 +10201,29 @@ fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<u
     series.iter().position(|s| s.id == id)
 }
 
+/// Stable scrollable id fragment for a category selection
+/// (`<profile>:<key>`, `*` for « Toutes ») — two panels sharing a category
+/// id must not share a scroll position identity.
+fn selection_scroll_key(sel: Option<&CategorySelection>) -> String {
+    match sel {
+        None => "*".into(),
+        Some(s) => match s.source_id {
+            Some(id) => format!("{id}:{}", s.id),
+            None => s.id.clone(),
+        },
+    }
+}
+
 // Off-thread index build; each arg is an owned snapshot — a params struct adds indirection only.
 #[allow(clippy::too_many_arguments)]
 fn build_browse_index_blocking(
     tab: Tab,
     q: String,
-    group: Option<String>,
-    vod_cat: Option<String>,
-    series_cat: Option<String>,
+    group: Option<CategorySelection>,
+    vod_cat: Option<CategorySelection>,
+    series_cat: Option<CategorySelection>,
     catalog_db: Option<&crate::catalog_db::CatalogDb>,
-    live_rows: Vec<(usize, String, Option<String>)>,
+    live_rows: Vec<(usize, String, Option<String>, Option<Uuid>)>,
     vod_rows: BrowseRows,
     series_rows: BrowseRows,
     lang: Option<std::sync::Arc<LangCtx>>,
@@ -10213,11 +10241,10 @@ fn build_browse_index_blocking(
             let mut out = Vec::with_capacity(live_rows.len().min(65_536));
             let mut idle = Vec::new();
             for chunk in live_rows.chunks(DEFAULT_CHUNK) {
-                for (i, name, g) in chunk {
-                    let group_ok = match group.as_deref() {
-                        None | Some("Tous") | Some("*") => true,
-                        Some(want) => g.as_deref() == Some(want),
-                    };
+                for (i, name, g, src) in chunk {
+                    let group_ok = group
+                        .as_ref()
+                        .is_none_or(|sel| sel.matches(*src, g.as_deref()));
                     let q_ok = q_lc
                         .as_deref()
                         .map(|ql| name.to_lowercase().contains(ql))
@@ -10226,7 +10253,7 @@ fn build_browse_index_blocking(
                         && q_ok
                         && lang
                             .as_deref()
-                            .map(|l| l.keeps_channel(name, g.as_deref()))
+                            .map(|l| l.keeps_channel(name, g.as_deref(), *src))
                             .unwrap_or(true);
                     if lang_ok {
                         // Empty PPV / event slots go after the real channels.
@@ -10243,10 +10270,7 @@ fn build_browse_index_blocking(
             BrowseIndex::mapped(out)
         }
         Tab::Vod => {
-            let cat = match vod_cat.as_deref() {
-                None | Some("*") => None,
-                Some(id) => Some(id),
-            };
+            let cat = vod_cat.as_ref();
             if let Some(ql) = q_lc.as_deref().filter(|s| !s.is_empty()) {
                 let _ = ql;
                 if !q.is_empty() {
@@ -10261,8 +10285,7 @@ fn build_browse_index_blocking(
                         for chunk in vod_rows.chunks(DEFAULT_CHUNK) {
                             for (i, id, name, c, src) in chunk {
                                 let cat_ok = cat
-                                    .map(|cid| c.as_deref() == Some(cid))
-                                    .unwrap_or(true);
+                                    .is_none_or(|sel| sel.matches(*src, c.as_deref()));
                                 // (source, id) identity: bare ids collide across panels.
                                 let hit = match src {
                                     Some(s) => want.contains(&(*s, id.as_str())),
@@ -10272,7 +10295,7 @@ fn build_browse_index_blocking(
                                     && hit
                                     && lang
                                         .as_deref()
-                                        .map(|l| l.keeps_title(name, c.as_deref()))
+                                        .map(|l| l.keeps_title(name, c.as_deref(), *src))
                                         .unwrap_or(true)
                                 {
                                     out.push(*i);
@@ -10287,8 +10310,9 @@ fn build_browse_index_blocking(
             progress.set_total(vod_rows.len() as u64);
             let mut out = Vec::with_capacity(vod_rows.len().min(65_536));
             for chunk in vod_rows.chunks(DEFAULT_CHUNK) {
-                for (i, _id, name, c, _src) in chunk {
-                    let cat_ok = cat.map(|cid| c.as_deref() == Some(cid)).unwrap_or(true);
+                for (i, _id, name, c, src) in chunk {
+                    let cat_ok =
+                        cat.is_none_or(|sel| sel.matches(*src, c.as_deref()));
                     let q_ok = q_lc
                         .as_deref()
                         .map(|ql| {
@@ -10301,7 +10325,7 @@ fn build_browse_index_blocking(
                         .unwrap_or(true);
                     let lang_ok = || {
                         lang.as_deref()
-                            .map(|l| l.keeps_title(name, c.as_deref()))
+                            .map(|l| l.keeps_title(name, c.as_deref(), *src))
                             .unwrap_or(true)
                     };
                     if cat_ok && q_ok && lang_ok() {
@@ -10313,10 +10337,7 @@ fn build_browse_index_blocking(
             BrowseIndex::mapped(out)
         }
         Tab::Series => {
-            let cat = match series_cat.as_deref() {
-                None | Some("*") => None,
-                Some(id) => Some(id),
-            };
+            let cat = series_cat.as_ref();
             if !q.is_empty() {
                 if let Some(db) = catalog_db {
                     let found = db.search_series_ids(&q, cat, 50_000);
@@ -10329,8 +10350,7 @@ fn build_browse_index_blocking(
                     for chunk in series_rows.chunks(DEFAULT_CHUNK) {
                         for (i, id, name, c, src) in chunk {
                             let cat_ok = cat
-                                .map(|cid| c.as_deref() == Some(cid))
-                                .unwrap_or(true);
+                                .is_none_or(|sel| sel.matches(*src, c.as_deref()));
                             let hit = match src {
                                 Some(s) => want.contains(&(*s, id.as_str())),
                                 None => want_ids.contains(id.as_str()),
@@ -10339,7 +10359,7 @@ fn build_browse_index_blocking(
                                 && hit
                                 && lang
                                     .as_deref()
-                                    .map(|l| l.keeps_title(name, c.as_deref()))
+                                    .map(|l| l.keeps_title(name, c.as_deref(), *src))
                                     .unwrap_or(true)
                             {
                                 out.push(*i);
@@ -10353,8 +10373,9 @@ fn build_browse_index_blocking(
             progress.set_total(series_rows.len() as u64);
             let mut out = Vec::with_capacity(series_rows.len().min(65_536));
             for chunk in series_rows.chunks(DEFAULT_CHUNK) {
-                for (i, _id, name, c, _src) in chunk {
-                    let cat_ok = cat.map(|cid| c.as_deref() == Some(cid)).unwrap_or(true);
+                for (i, _id, name, c, src) in chunk {
+                    let cat_ok =
+                        cat.is_none_or(|sel| sel.matches(*src, c.as_deref()));
                     let q_ok = q_lc
                         .as_deref()
                         .map(|ql| {
@@ -10367,7 +10388,7 @@ fn build_browse_index_blocking(
                         .unwrap_or(true);
                     let lang_ok = || {
                         lang.as_deref()
-                            .map(|l| l.keeps_title(name, c.as_deref()))
+                            .map(|l| l.keeps_title(name, c.as_deref(), *src))
                             .unwrap_or(true)
                     };
                     if cat_ok && q_ok && lang_ok() {
@@ -10385,7 +10406,7 @@ fn build_browse_index_blocking(
     (index, Vec::new())
 }
 
-fn pick_default_live_group(bundle: &PlaylistBundle) -> Option<String> {
+fn pick_default_live_group(bundle: &PlaylistBundle) -> Option<CategorySelection> {
     let live: Vec<_> = bundle
         .categories
         .iter()
@@ -10397,8 +10418,13 @@ fn pick_default_live_group(bundle: &PlaylistBundle) -> Option<String> {
             n.contains("|FR|") || n.contains(" FR ") || n.starts_with("FR")
         })
         .or_else(|| live.first())
-        .map(|c| c.name.clone())
-        .or_else(|| bundle.group_names().into_iter().find(|n| !is_adult_cat(n)))
+        .map(|c| c.selection())
+        .or_else(|| {
+            bundle
+                .group_selections()
+                .into_iter()
+                .find(|s| !is_adult_cat(&s.id))
+        })
 }
 
 fn play_options_from(settings: &AppSettings) -> PlayOptions {
@@ -10736,23 +10762,38 @@ fn prefetch_dir() -> std::path::PathBuf {
     crate::storage::data_dir().join("prefetch")
 }
 
-/// Viewer language + per-category language (Live: keyed by group name, VOD/series: by id).
+/// Viewer language + per-category language, keyed by
+/// `(profile, browse key)` (Live: group name, VOD/series: category id).
 struct LangCtx {
     pref: String,
-    cats: std::collections::HashMap<String, crate::names::LangInfo>,
+    cats: std::collections::HashMap<(Option<Uuid>, String), crate::names::LangInfo>,
 }
 
 impl LangCtx {
-    fn keeps_channel(&self, name: &str, group: Option<&str>) -> bool {
-        let cat = group.and_then(|g| self.cats.get(g)).copied().unwrap_or_default();
+    fn cat_lang(&self, source: Option<Uuid>, key: Option<&str>) -> crate::names::LangInfo {
+        let Some(key) = key else {
+            return crate::names::LangInfo::default();
+        };
+        // Exact profile first, then the legacy unscoped entry.
+        self.cats
+            .get(&(source, key.to_string()))
+            .or_else(|| self.cats.get(&(None, key.to_string())))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn keeps_channel(&self, name: &str, group: Option<&str>, source: Option<Uuid>) -> bool {
+        let cat = self.cat_lang(source, group);
         crate::names::item_matches(crate::names::parse_channel(name).lang, cat, &self.pref)
     }
 
-    fn keeps_title(&self, name: &str, category_id: Option<&str>) -> bool {
-        let cat = category_id
-            .and_then(|c| self.cats.get(c))
-            .copied()
-            .unwrap_or_default();
+    fn keeps_title(
+        &self,
+        name: &str,
+        category_id: Option<&str>,
+        source: Option<Uuid>,
+    ) -> bool {
+        let cat = self.cat_lang(source, category_id);
         crate::names::item_matches(crate::names::parse_item_title(name).lang, cat, &self.pref)
     }
 }
@@ -10819,28 +10860,36 @@ fn merge_xtream_series_fields(existing: &mut SeriesItem, item: &SeriesItem) {
 
 /// Sync-fallback helpers for [`FluxPlay::ingest_source_bundle`] (batch path uses SQLite progressive ingest).
 #[allow(dead_code)]
-fn replace_source_bundle(into: &mut PlaylistBundle, source_id: Uuid, part: PlaylistBundle) {
+fn replace_source_bundle(into: &mut PlaylistBundle, source_id: Uuid, mut part: PlaylistBundle) {
     into.channels.retain(|c| c.source_id != Some(source_id));
     into.vod.retain(|v| v.source_id != Some(source_id));
     into.series.retain(|s| s.source_id != Some(source_id));
-    // Replace overlapping category ids (per content kind) from this reload.
+    for c in &mut part.categories {
+        c.source_id.get_or_insert(source_id);
+    }
+    // Replace this profile's categories from the reload — the same
+    // category id on another profile is a different row and stays.
     into.categories.retain(|c| {
         !part
             .categories
             .iter()
-            .any(|p| p.content == c.content && p.id == c.id)
+            .any(|p| p.content == c.content && p.id == c.id && p.source_id == c.source_id)
     });
     into.categories.extend(part.categories);
     into.channels.extend(part.channels);
     into.vod.extend(part.vod);
     into.series.extend(part.series);
     into.epg.extend(part.epg);
+    // Dedup by (profile, id): bare ids collide across panels.
     let mut ch_seen = std::collections::HashSet::new();
-    into.channels.retain(|c| ch_seen.insert(c.id.clone()));
+    into.channels
+        .retain(|c| ch_seen.insert((c.source_id, c.id.clone())));
     let mut vod_seen = std::collections::HashSet::new();
-    into.vod.retain(|v| vod_seen.insert(v.id.clone()));
+    into.vod
+        .retain(|v| vod_seen.insert((v.source_id, v.id.clone())));
     let mut ser_seen = std::collections::HashSet::new();
-    into.series.retain(|s| ser_seen.insert(s.id.clone()));
+    into.series
+        .retain(|s| ser_seen.insert((s.source_id, s.id.clone())));
 }
 
 /// Keep OMDb/plot/actors from the previous in-memory items when portal fields are empty.
@@ -10943,6 +10992,9 @@ fn merge_part_with_existing(
     }
     for ch in &mut part.channels {
         ch.source_id = Some(source_id);
+    }
+    for c in &mut part.categories {
+        c.source_id = Some(source_id);
     }
     part
 }
@@ -11153,7 +11205,7 @@ fn ui_action_label(message: &Message) -> Option<&'static str> {
         Message::OpenExternal => "lecteur.externe",
         Message::SetExternalPlayer(_) => "reglages.lecteur_systeme",
         Message::DiagnosePortals => "diag.portals",
-        Message::ToggleFavorite(_) => "fav.toggle",
+        Message::ToggleFavorite(..) => "fav.toggle",
         Message::SelectBrowseCategory(_) => "nav.categorie",
         Message::OpenSeries(..) => "series.open",
         Message::SeriesEpisodesEnriched(_) => "series.episodes_meta",

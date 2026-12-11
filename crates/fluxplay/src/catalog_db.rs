@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fluxplay_core::models::{
-    Category, Channel, ContentKind, EpgProgramme, PlaylistBundle, SeriesItem, VodItem,
+    Category, CategorySelection, Channel, ContentKind, EpgProgramme, PlaylistBundle, SeriesItem,
+    VodItem,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -234,6 +235,9 @@ impl CatalogDb {
         }
         for ch in &mut part.channels {
             ch.source_id = Some(source_id);
+        }
+        for c in &mut part.categories {
+            c.source_id = Some(source_id);
         }
 
         let merged = part;
@@ -601,7 +605,7 @@ impl CatalogDb {
             let Ok(conn) = self.conn(id) else {
                 continue;
             };
-            Self::load_bundle_from_conn(conn, &mut bundle)?;
+            Self::load_bundle_from_conn(conn, id, &mut bundle)?;
         }
         info!(
             categories = bundle.categories.len(),
@@ -614,19 +618,27 @@ impl CatalogDb {
         Ok(bundle)
     }
 
-    fn load_bundle_from_conn(conn: &Connection, bundle: &mut PlaylistBundle) -> rusqlite::Result<()> {
+    fn load_bundle_from_conn(
+        conn: &Connection,
+        source_id: Uuid,
+        bundle: &mut PlaylistBundle,
+    ) -> rusqlite::Result<()> {
         {
-            let mut stmt = conn.prepare("SELECT id, name, content FROM categories")?;
+            // The rows already carry their profile (`source_id` column);
+            // fall back to this connection's profile for legacy rows.
+            let mut stmt = conn.prepare("SELECT source_id, id, name, content FROM categories")?;
             let rows = stmt.query_map([], |row| {
-                let content: String = row.get(2)?;
+                let content: String = row.get(3)?;
+                let row_source: String = row.get(0)?;
                 Ok(Category {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
+                    id: row.get(1)?,
+                    name: row.get(2)?,
                     content: match content.as_str() {
                         "vod" => ContentKind::Vod,
                         "series" => ContentKind::Series,
                         _ => ContentKind::Live,
                     },
+                    source_id: Uuid::parse_str(&row_source).ok().or(Some(source_id)),
                 })
             })?;
             for r in rows.flatten() {
@@ -688,10 +700,10 @@ impl CatalogDb {
     pub fn search_vod_ids(
         &self,
         query: &str,
-        category_id: Option<&str>,
+        category: Option<&CategorySelection>,
         limit: usize,
     ) -> Vec<(Uuid, String)> {
-        let ids = self.search_fts_or_like("vod", query, category_id, limit);
+        let ids = self.search_fts_or_like("vod", query, category, limit);
         trace!(%query, n = ids.len(), "search_vod");
         ids
     }
@@ -699,10 +711,10 @@ impl CatalogDb {
     pub fn search_series_ids(
         &self,
         query: &str,
-        category_id: Option<&str>,
+        category: Option<&CategorySelection>,
         limit: usize,
     ) -> Vec<(Uuid, String)> {
-        let ids = self.search_fts_or_like("series", query, category_id, limit);
+        let ids = self.search_fts_or_like("series", query, category, limit);
         trace!(%query, n = ids.len(), "search_series");
         ids
     }
@@ -721,20 +733,25 @@ impl CatalogDb {
         &self,
         table: &str,
         query: &str,
-        category_id: Option<&str>,
+        category: Option<&CategorySelection>,
         limit: usize,
     ) -> Vec<(Uuid, String)> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
         }
+        // A scoped category only searches its own profile's DB: category
+        // ids collide across panels, so another profile's rows with the
+        // same category id must not leak into the result.
+        let category_id = category.map(|c| c.id.as_str());
+        let only_source = category.and_then(|c| c.source_id);
         // Prefer FTS5; fall back to LIKE.
-        if let Some(items) = self.search_fts(table, q, category_id, limit) {
+        if let Some(items) = self.search_fts(table, q, category_id, only_source, limit) {
             if !items.is_empty() {
                 return items;
             }
         }
-        self.search_like(table, q, category_id, limit)
+        self.search_like(table, q, category_id, only_source, limit)
     }
 
     fn search_fts(
@@ -742,6 +759,7 @@ impl CatalogDb {
         table: &str,
         query: &str,
         category_id: Option<&str>,
+        only_source: Option<Uuid>,
         limit: usize,
     ) -> Option<Vec<(Uuid, String)>> {
         let fts = format!("{table}_fts");
@@ -773,6 +791,9 @@ impl CatalogDb {
         };
         let mut out: Vec<(Uuid, String)> = Vec::new();
         for (source_id, conn) in self.ordered_conns() {
+            if only_source.is_some_and(|s| s != source_id) {
+                continue;
+            }
             if out.len() >= limit {
                 break;
             }
@@ -806,6 +827,7 @@ impl CatalogDb {
         table: &str,
         query: &str,
         category_id: Option<&str>,
+        only_source: Option<Uuid>,
         limit: usize,
     ) -> Vec<(Uuid, String)> {
         let escaped = query
@@ -817,6 +839,9 @@ impl CatalogDb {
         let q = format!("%{escaped}%");
         let mut out: Vec<(Uuid, String)> = Vec::new();
         for (source_id, conn) in self.ordered_conns() {
+            if only_source.is_some_and(|s| s != source_id) {
+                continue;
+            }
             if out.len() >= limit {
                 break;
             }
