@@ -59,8 +59,11 @@ fn setup_libmpv() {
     // la DLL est trouvée (à côté de l'exe, dans MPV_LIB_DIR, ou dans les chemins
     // d'installation connus) ; sinon le FFI est désactivé et le CLI mpv reste le fallback.
     let target = env::var("TARGET").unwrap_or_default();
+    // `static-link` signifie "préférer libmpv.a si disponible", pas "exiger libmpv".
+    // Seul FLUXPLAY_REQUIRE_LIBMPV=1 impose la présence de la lib (échec explicite
+    // plutôt que dégradé). Sur une machine neuf sans libmpv, le build reste vert
+    // en dégradé : FFI désactivé, fallback CLI.
     let require = env::var("FLUXPLAY_REQUIRE_LIBMPV").ok().as_deref() == Some("1")
-        || env::var_os("CARGO_FEATURE_STATIC_LINK").is_some()
         || target.contains("android");
     if target.contains("windows-msvc") || target.contains("windows-gnu") {
         println!("cargo:rustc-link-arg=/DELAYLOAD:libmpv-2.dll");
