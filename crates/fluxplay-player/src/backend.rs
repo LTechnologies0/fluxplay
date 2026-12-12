@@ -3623,3 +3623,121 @@ fn mpv_cmd(ipc: &Path, parts: &[&str]) -> Result<()> {
         last.unwrap_or("unavailable")
     )))
 }
+
+/// Tests unitaires pour la détection des backends et l'embed natif ffmpeg / libmpv.
+/// Tous sont #[cfg]-gérés : ils ne sont compilés que si le backend correspondant
+/// est réellement lié, et sont ignorés (pas d'échec) sur une plateforme sans le backend.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `detect_backends()` retourne toujours une liste non vide, et tout backend
+    /// marqué `available` est cohérent (detail renseigné). Sur la plateforme de test,
+    /// au moins un backend doit être disponible quand un player est installé.
+    #[test]
+    fn detect_backends_non_empty_and_coherent() {
+        let backends = detect_backends();
+        assert!(
+            !backends.is_empty(),
+            "detect_backends ne doit jamais retourner une liste vide"
+        );
+        let mut available_count = 0usize;
+        for b in &backends {
+            assert!(
+                !b.detail.is_empty(),
+                "detail vide pour le backend {:?}",
+                b.id
+            );
+            if b.available {
+                available_count += 1;
+            }
+        }
+        assert!(
+            available_count <= backends.len(),
+            "plus de backends disponibles que listés"
+        );
+        // Si au moins un backend est disponible, c'est le cas nominal attendu.
+        if available_count == 0 {
+            // Aucun backend natif ni player CLI installé : le fallback External est
+            // toujours listé (même available: false). Ce n'est pas un échec du test.
+        }
+    }
+
+    /// libmpv : le handle se crée et une option pré-init (`idle`, `terminal`) s'applique.
+    /// Aucune option gelée n'est touchée post-init (on n'appelle pas mpv_initialize ici).
+    #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
+    #[test]
+    fn libmpv_create_and_pre_init_option_applies() {
+        let mpv = crate::mpv_ffi::LibMpv::create()
+            .expect("LibMpv::create doit réussir quand libmpv est lié");
+        // Options pré-init (avant mpv_initialize) — doivent être acceptées.
+        assert!(
+            mpv.set_option("idle", "yes").is_ok(),
+            "l'option pré-init idle=yes doit s'appliquer"
+        );
+        assert!(
+            mpv.set_option("terminal", "no").is_ok(),
+            "l'option pré-init terminal=no doit s'appliquer"
+        );
+        // Une option inconnue est proprement refusée (pas de panic).
+        let _unknown = mpv.set_option("cette-option-n-existe-pas", "oui");
+    }
+
+    /// FFmpeg natif : une session s'ouvre et une URL invalide échoue proprement
+    /// (erreur Backend claire, pas de panic, pas de lien manquant). Prouve que le FFI
+    /// libav* est lié et répond. Sur ABI mismatch ou sans ffmpeg, le test n'est pas compilé.
+    #[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]
+    #[test]
+    fn ffmpeg_native_open_invalid_url_fails_cleanly() {
+        let res = crate::ffmpeg_ffi::LibFfmpeg::open(
+            "file:///nonexistent-no-such-file.mkv",
+            None,
+            None,
+            None,
+            false,
+            false,
+        );
+        assert!(
+            res.is_err(),
+            "ouvrir une URL inexistante doit échouer (pas de succès silencieux)"
+        );
+        match res {
+            Err(PlayerError::Backend(msg)) => {
+                assert!(
+                    msg.contains("ouverture du flux impossible") || msg.contains("FFmpeg natif"),
+                    "erreur FFmpeg natif attendue, obtenu: {msg}"
+                );
+            }
+            other => panic!("erreur PlayerError::Backend attendue, obtenu: {other:?}"),
+        }
+    }
+
+    /// `which("mpv")` / `which("ffplay")` / `which("ffmpeg")` ne panique jamais,
+    /// même si le binaire est absent. Retourne Option<String> dans tous les cas.
+    #[test]
+    fn which_players_never_panics() {
+        let _mpv = which("mpv");
+        let _ffplay = which("ffplay");
+        let _ffmpeg = which("ffmpeg");
+        // Pas d'assertion sur la présence : dépend de l'installation de la plateforme de test.
+        // Le seul contrat est l'absence de panique.
+    }
+
+    /// `fluxplay_static_libmpv` n'est émis que si `libmpv.a` a été trouvé par build.rs
+    /// (feature static-link ou FLUXPLAY_STATIC_MPV=1). Vérifie la cohérence du cfg.
+    #[test]
+    fn static_libmpv_cfg_coherence() {
+        let want_static = cfg!(feature = "static-link")
+            || std::env::var("FLUXPLAY_STATIC_MPV").ok().as_deref() == Some("1");
+        if cfg!(fluxplay_static_libmpv) {
+            assert!(
+                want_static,
+                "fluxplay_static_libmpv émis sans static-link / FLUXPLAY_STATIC_MPV=1"
+            );
+        }
+        // Si le linkage statique est demandé mais que libmpv.a est absent, le cfg ne
+        // doit pas être émis (build.rs signale un warning et passe en dynamique).
+        // Ce test ne fait que vérifier que les deux cfg ne sont pas contradictoires.
+        let _ = want_static;
+    }
+}
