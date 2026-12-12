@@ -1,0 +1,69 @@
+name: fluxplay
+version: 0.4.0
+summary: Lecteur IPTV multimédia cross-platform (mpv / FFmpeg)
+description: |
+  FluxPlay est un lecteur IPTV moderne et cross-platform conçu pour la lecture de
+  flux et de playlists médiatiques (HLS, DASH, UDP/RTP, fichier local). Il
+  s'appuie sur libmpv + FFmpeg pour le décodage et propose une interface
+  Material Expressive (Iced).
+
+  Fonctionnalités principales :
+  - Lecture de playlists M3U / Xtream Codes / fichier local
+  - Décodage matériel via FFmpeg (H.264, H.265, VP9, AV1)
+  - Guide des programmes (EPG) avec cache borné
+  - Contrôle du débit d'images (plafond FPS) et identité (source_id, id)
+  - Interface réactive Material Expressive (Iced)
+
+icon: packaging/fluxplay-256.png  # ou assets/fluxplay-256.png copié au build
+
+grade: stable
+confinement: strict
+base: core24
+architectures:
+  - amd64
+  - arm64
+
+apps:
+  fluxplay:
+    command: fluxplay
+    plugs:
+      - home
+      - network
+      - network-bind
+      - wayland
+      - x11
+      - unity7
+      - opengl
+      - audio-playback
+      - audio-record
+      - removable-media
+      - gsettings
+      - desktop
+      - desktop-legacy
+    environment:
+      LD_LIBRARY_PATH: "$SNAP/lib"
+      FLUXPLAY_BUNDLE_RPATH: "1"
+
+parts:
+  fluxplay:
+    plugin: rust
+    source: .
+    source-tag: v0.4.0
+    rust-version: "1.99"
+    build-packages:
+      - pkg-config
+      - libgtk-3-dev
+      - libxkbcommon-dev
+      - libwayland-dev
+      - libasound2-dev
+      - libgl1-mesa-dev
+      - libmpv-dev
+      - libavcodec-dev
+      - libavformat-dev
+      - libavutil-dev
+      - libswscale-dev
+      - libswresample-dev
+    override-build: |
+      craftctl default
+      mkdir -p $SNAPCRAFT_PART_INSTALL/lib
+      cp -a target/release/lib $SNAPCRAFT_PART_INSTALL/lib 2>/dev/null || true

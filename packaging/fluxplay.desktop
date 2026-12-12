@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=FluxPlay
+GenericName=Lecteur IPTV multimédia
+Comment=Lecteur IPTV cross-platform basé sur mpv / FFmpeg (Material Expressive)
+Exec=fluxplay %F
+Icon=fluxplay
+Terminal=false
+Categories=AudioVideo;Video;Player;Network;
+MimeType=application/x-fluxplay-playlist;application/vnd.apple.mpegurl;application/dash+xml;video/mp4;video/webm;video/ogg;audio/mpeg;audio/ogg;audio/flac;
+Keywords=iptv;tv;stream;media;player;mpv;ffmpeg;
+StartupNotify=true
+Actions=OpenPlaylist;
+
+[Desktop Action OpenPlaylist]
+Name=Ouvrir une playlist
+Exec=fluxplay --open-playlist
+Icon=fluxplay

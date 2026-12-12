@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Name="FluxPlay" Id="*" UpgradeCode="7C9A1B2D-3E4F-5A6B-7C8D-9E0F1A2B3C4D"
+           Version="0.4.0" Manufacturer="FluxPlay" Language="1033">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Une version plus récente de FluxPlay est déjà installée." />
+
+    <Media Id="1" Cabinet="fluxplay.cab" EmbedCab="yes" />
+
+    <Property Id="WINDOWSLINUXFAMILY" Value="1" />
+    <Property Id="WixShellExecTarget" Value="fluxplay.exe" />
+    <Property Id="ARPPRODUCTICON" Id="fluxplay.ico" />
+    <Property Id="ARPHELPTELEPHONE" Value="" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/LTechnologies0/fluxplay" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/LTechnologies0/fluxplay#readme" />
+    <Property Id="ARPCOMMENTS" Value="Lecteur IPTV multimédia cross-platform (mpv / FFmpeg)." />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder" Name="PFiles">
+        <Directory Id="INSTALLDIR" Name="FluxPlay">
+          <Component Id="cmpBin" Guid="11111111-1111-1111-1111-111111111111">
+            <File Id="fluxplayExe" Source="dist/fluxplay-windows-x86_64/fluxplay.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="cmpLibMpv" Guid="22222222-2222-2222-2222-222222222222">
+            <File Id="libmpvDll" Source="dist/fluxplay-windows-x86_64/libmpv-2.dll" />
+          </Component>
+          <Component Id="cmpIcon" Guid="33333333-3333-3333-3333-333333333333">
+            <File Id="fluxplayIco" Source="crates/fluxplay/assets/fluxplay.ico" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="FluxPlayMenu" Name="FluxPlay">
+          <Component Id="cmpMenu" Guid="44444444-4444-4444-4444-444444444444">
+            <Shortcut Id="startMenuShortcut" Name="FluxPlay" Description="Lecteur IPTV multimédia"
+                      Target="[INSTALLDIR]fluxplay.exe" WorkingDirectory="INSTALLDIR" Icon="fluxplayIco" IconIndex="0" />
+            <RemoveFolder Id="removeMenu" Directory="FluxPlayMenu" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\FluxPlay\FluxPlay" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop">
+        <Component Id="cmpDesktop" Guid="55555555-5555-5555-5555-555555555555">
+          <Shortcut Id="desktopShortcut" Name="FluxPlay" Description="Lecteur IPTV multimédia"
+                    Target="[INSTALLDIR]fluxplay.exe" WorkingDirectory="INSTALLDIR" Icon="fluxplayIco" IconIndex="0" />
+          <RemoveFolder Id="removeDesktop" Directory="DesktopFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\FluxPlay\DesktopShortcut" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Complete" Title="FluxPlay" Level="1" AllowAdvertise="no" InstallDefault="self" TypicalDefault="install">
+      <ComponentRef Id="cmpBin" />
+      <ComponentRef Id="cmpLibMpv" />
+      <ComponentRef Id="cmpIcon" />
+      <ComponentRef Id="cmpMenu" />
+      <ComponentRef Id="cmpDesktop" />
+    </Feature>
+
+    <Icon Id="fluxplayIco" SourceFile="crates/fluxplay/assets/fluxplay.ico" />
+  </Product>
+</Wix>

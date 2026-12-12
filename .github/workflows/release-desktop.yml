@@ -17,6 +17,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Build des binaires release + paquets .tar.gz (Unix) / .zip (Windows) existant.
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   build:
     name: ${{ matrix.artifact }}
     strategy:
@@ -146,7 +149,9 @@ jobs:
             dist/*.zip.sha256
           if-no-files-found: error
 
-  # Optional Android APK for tagged releases — continue-on-error (NDK/SDK heavy).
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Android APK (optionnel, existant) — continue-on-error (NDK/SDK heavy).
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   android-apk:
     name: android-apk (optional)
     runs-on: ubuntu-latest
@@ -207,22 +212,600 @@ jobs:
             target/**/apk/FluxPlay.apk
           if-no-files-found: error
 
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Paquets de distribution Linux (deb / rpm / apk-alpine / appimage / flatpak / snap)
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  package-deb:
+    name: .deb (amd64)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Linux x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-linux-x86_64.tar.gz -C pkg-build/extracted
+          find pkg-build/extracted -maxdepth 3 -type f | sort
+
+      - name: Construire le .deb
+        run: |
+          chmod +x scripts/package-deb.sh
+          ./scripts/package-deb.sh "$PWD/pkg-build/extracted/fluxplay-linux-x86_64/fluxplay"
+
+      - name: Uploader le .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-deb-amd64
+          path: |
+            dist/*.deb
+            dist/*.deb.sha256
+          if-no-files-found: error
+
+  package-rpm:
+    name: .rpm (x86_64)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Linux x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-linux-x86_64.tar.gz -C pkg-build/extracted
+
+      - name: Installer fpm (fallback si rpmbuild absent)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ruby ruby-dev rubygems build-essential || true
+          sudo gem install fpm --no-document || true
+
+      - name: Construire le .rpm
+        run: |
+          chmod +x scripts/package-rpm.sh
+          ./scripts/package-rpm.sh "$PWD/pkg-build/extracted/fluxplay-linux-x86_64/fluxplay"
+
+      - name: Uploader le .rpm
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-rpm
+          path: |
+            dist/*.rpm
+            dist/*.rpm.sha256
+          if-no-files-found: error
+
+  package-apk-alpine:
+    name: .apk (Alpine)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Linux x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-linux-x86_64.tar.gz -C pkg-build/extracted
+
+      - name: Construire le .apk Alpine
+        run: |
+          chmod +x scripts/package-apk-alpine.sh
+          ./scripts/package-apk-alpine.sh "$PWD/pkg-build/extracted/fluxplay-linux-x86_64/fluxplay"
+
+      - name: Uploader le .apk Alpine
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-apk-alpine
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+          if-no-files-found: error
+
+  package-appimage:
+    name: AppImage (x86_64)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Linux x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-linux-x86_64.tar.gz -C pkg-build/extracted
+
+      - name: Installer appimagetool
+        run: |
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          sudo install -m 0755 appimagetool /usr/local/bin/appimagetool
+
+      - name: Construire l'AppImage
+        run: |
+          chmod +x scripts/package-appimage.sh
+          ./scripts/package-appimage.sh "$PWD/pkg-build/extracted/fluxplay-linux-x86_64/fluxplay"
+
+      - name: Uploader l'AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-appimage
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.sha256
+          if-no-files-found: error
+
+  package-flatpak:
+    name: Flatpak
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Installer flatpak-builder
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak flatpak-builder || true
+
+      - name: Construire le repo Flatpak
+        run: |
+          chmod +x scripts/package-flatpak.sh
+          ./scripts/package-flatpak.sh build || true
+
+      - name: Créer le bundle .flatpak
+        run: |
+          ./scripts/package-flatpak.sh bundle || true
+
+      - name: Uploader le Flatpak
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-flatpak
+          path: |
+            dist/*.flatpak
+            dist/*.flatpak.sha256
+          if-no-files-found: error
+
+  package-snap:
+    name: Snap
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Installer snapcraft
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq snapcraft || true
+
+      - name: Construire le .snap
+        run: |
+          chmod +x scripts/package-snap.sh
+          ./scripts/package-snap.sh || true
+
+      - name: Uploader le .snap
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-snap
+          path: |
+            dist/*.snap
+            dist/*.snap.sha256
+          if-no-files-found: error
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Paquets macOS (.dmg / .pkg) — runner macOS uniquement.
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  package-dmg:
+    name: .dmg (macOS)
+    needs: build
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire macOS aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-macos-aarch64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-macos-aarch64.tar.gz -C pkg-build/extracted
+
+      - name: Construire le .dmg
+        run: |
+          chmod +x scripts/package-dmg.sh
+          ./scripts/package-dmg.sh "$PWD/pkg-build/extracted/fluxplay-macos-aarch64/fluxplay"
+
+      - name: Uploader le .dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
+  package-pkg:
+    name: .pkg (macOS)
+    needs: build
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire macOS aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-macos-aarch64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        run: |
+          mkdir -p pkg-build/extracted
+          tar -xzf pkg-build/fluxplay-macos-aarch64.tar.gz -C pkg-build/extracted
+
+      - name: Construire le .pkg
+        run: |
+          chmod +x scripts/package-pkg.sh
+          ./scripts/package-pkg.sh "$PWD/pkg-build/extracted/fluxplay-macos-aarch64/fluxplay"
+
+      - name: Uploader le .pkg
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-pkg
+          path: |
+            dist/*.pkg
+            dist/*.pkg.sha256
+          if-no-files-found: error
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Paquets Windows (.msi / .exe installateur) — runner Windows uniquement.
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  package-msi:
+    name: .msi (Windows)
+    needs: build
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-windows-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "pkg-build/fluxplay-windows-x86_64.zip" -DestinationPath "pkg-build/extracted" -Force
+
+      - name: Installer WiX Toolset (choco, best-effort)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install wixtoolset -y --no-progress || Write-Warning "WiX non installé"
+
+      - name: Construire le .msi
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          chmod +x scripts/package-msi.sh
+          ./scripts/package-msi.sh || Write-Warning "MSI non produit"
+
+      - name: Uploader le .msi
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-msi
+          path: |
+            dist/*.msi
+            dist/*.msi.sha256
+          if-no-files-found: error
+
+  package-exe-installer:
+    name: .exe installateur (Windows)
+    needs: build
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger le binaire Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-windows-x86_64
+          path: pkg-build
+
+      - name: Extraire le binaire + libs
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "pkg-build/fluxplay-windows-x86_64.zip" -DestinationPath "pkg-build/extracted" -Force
+
+      - name: Installer Inno Setup (choco, best-effort)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install inno-setup -y --no-progress || Write-Warning "Inno Setup non installé"
+
+      - name: Construire le .exe installateur
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          chmod +x scripts/package-exe-installer.sh
+          ./scripts/package-exe-installer.sh || Write-Warning "EXE installateur non produit"
+
+      - name: Uploader le .exe installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-exe
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
+          if-no-files-found: error
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Android AAB (bundletool) — en plus de l'APK existant.
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  package-aab:
+    name: .aab (Android)
+    needs: android-apk
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger l'APK Android
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-android-aarch64
+          path: pkg-android
+
+      - name: Installer bundletool
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/1.17.0/bundletool-all-1.17.0.jar"
+
+      - name: Construire le .aab
+        run: |
+          chmod +x scripts/package-aab.sh
+          APK="$(find pkg-android -type f -name 'FluxPlay.apk' | head -n1)"
+          ./scripts/package-aab.sh "$APK"
+
+      - name: Uploader le .aab
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxplay-aab
+          path: |
+            dist/*.aab
+            dist/*.aab.sha256
+          if-no-files-found: error
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Release : publie TOUS les paquets dans la GitHub Release.
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   release:
-    needs: [build, android-apk]
-    # Require at least the desktop matrix to succeed (android may be failure/skipped).
+    name: GitHub Release
+    needs:
+      - build
+      - android-apk
+      - package-deb
+      - package-rpm
+      - package-apk-alpine
+      - package-appimage
+      - package-flatpak
+      - package-snap
+      - package-dmg
+      - package-pkg
+      - package-msi
+      - package-exe-installer
+      - package-aab
+    # Require at least the desktop matrix to succeed (packaging jobs are optional).
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Télécharger les artefacts de build (binaires .tar.gz/.zip)
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Télécharger fluxplay-linux-x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-x86_64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: error
+      - name: Télécharger fluxplay-linux-aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-linux-aarch64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: error
+      - name: Télécharger fluxplay-macos-aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-macos-aarch64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: error
+      - name: Télécharger fluxplay-windows-x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-windows-x86_64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: error
+      - name: Télécharger fluxplay-macos-x86_64 (best-effort, cross-build flaky)
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-macos-x86_64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
 
-      - name: Create GitHub Release
+      - name: Télécharger les paquets de distribution (optionnels)
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-deb-amd64
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-deb-amd64
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-rpm
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-rpm
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-apk-alpine
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-apk-alpine
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-appimage
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-appimage
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-flatpak
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-flatpak
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-snap
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-snap
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-dmg
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-dmg
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-pkg
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-pkg
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-msi
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-msi
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-exe
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-exe
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Télécharger fluxplay-aab
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxplay-aab
+          path: artifacts
+          merge-multiple: true
+          if-no-files-found: warn
+
+      - name: Générer un fichier SHA256SUMS global
+        run: |
+          {
+            echo "# FluxPlay 0.4.0 — Checksums SHA256 de tous les paquets de la release"
+            echo "# Généré automatiquement par .github/workflows/release-desktop.yml"
+            echo
+            find artifacts -type f -name '*.sha256' -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
+              cat "$f"
+              echo
+            done
+          } > artifacts/SHA256SUMS.txt
+          cat artifacts/SHA256SUMS.txt
+
+      - name: Créer la GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**
           generate_release_notes: true
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           draft: false
           prerelease: false

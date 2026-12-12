@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE component PUBLIC "-//freedesktop//DTD DocBook Component Information Entity 1.0//EN" "http://www.freedesktop.org/standards/oodf/1.0/component.dtd">
+<component type="desktop-application">
+  <id>app.fluxplay.FluxPlay</id>
+  <name>FluxPlay</name>
+  <summary>Lecteur IPTV multimédia cross-platform (mpv / FFmpeg)</summary>
+  <description><p>
+FluxPlay est un lecteur IPTV moderne et cross-platform conçu pour la lecture de flux et de playlists
+médiatiques (HLS, DASH, UDP/RTP, fichier local). Il s'appuie sur libmpv + FFmpeg pour le décodage,
+propose une interface Material Expressive (Iced), la gestion de l'EPG bornée, un résolveur DNS
+personnalisé et un plafond FPS réel.
+  </p><p>
+Fonctionnalités principales :
+  </p><ul>
+    <li>Lecture de playlists M3U / Xtream Codes / fichier local</li>
+    <li>Décodage matériel via FFmpeg (H.264, H.265, VP9, AV1)</li>
+    <li>Guide des programmes (EPG) avec cache borné</li>
+    <li>Contrôle du débit d'images (plafond FPS) et identité (source_id, id)</li>
+    <li>Interface réactive Material Expressive (Iced)</li>
+  </ul>
+  </description>
+  <developer_name>FluxPlay</developer_name>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/LTechnologies0/fluxplay</url>
+  <url type="bugtracker">https://github.com/LTechnologies0/fluxplay/issues</url>
+  <content_rating type="oars-1.1" />
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Player</category>
+  </categories>
+  <icon>fluxplay</icon>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/LTechnologies0/fluxplay/main/assets/brand/preview-logo.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.4.0" date="2026-12-12">
+      <p>Première publication multi-paquets : .deb, .rpm, Alpine .apk, AppImage, Flatpak, Snap, .dmg, .pkg, .msi, .exe installateur.</p>
+    </release>
+  </releases>
+</component>

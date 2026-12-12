@@ -1,0 +1,50 @@
+{
+  "app-id": "app.fluxplay.FluxPlay",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "24.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "fluxplay",
+  "rename-desktop-file": "fluxplay.desktop",
+  "rename-appdata-file": "fluxplay.metainfo.xml",
+  "finish-args": [
+    "--device=dri",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=x11",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--socket=pipewire",
+    "--talk-name=org.freedesktop.Flatpak.Service",
+    "--talk-name=org.freedesktop.Notifications",
+    "--talk-name=org.mpris.MediaPlayer2.fluxplay",
+    "--filesystem=home",
+    "--own-name=org.mpris.MediaPlayer2.fluxplay"
+  ],
+  "modules": [
+    {
+      "name": "fluxplay",
+      "buildsystem": "cargo",
+      "config": {
+        "cargo": {
+          "features": ["native-player"],
+          "locked": true,
+          "offline": false
+        }
+      },
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/LTechnologies0/fluxplay.git",
+          "tag": "v0.4.0"
+        }
+      ],
+      "build-options": {
+        "env": {
+          "FLUXPLAY_BUNDLE_RPATH": "1",
+          "FLUXPLAY_REQUIRE_LIBMPV": "1",
+          "FLUXPLAY_REQUIRE_FFMPEG": "1"
+        }
+      }
+    }
+  ]
+}
