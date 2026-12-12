@@ -9671,10 +9671,14 @@ impl FluxPlay {
                 }
             }
             let cap = if matches!(self.tab, Tab::Vod | Tab::Series) {
+                // max_inflight peut être < 20 sur certains profils : le clamp
+                // exige une borne haute >= borne basse, on plafonne donc à
+                // max(max_inflight, 20) pour couvrir au moins un écran.
+                let hi = self.images.max_inflight.max(20);
                 screen
                     .len()
                     .saturating_add(grid_cols)
-                    .clamp(20, self.images.max_inflight)
+                    .clamp(20, hi)
             } else {
                 self.display_caps
                     .tuning
