@@ -48,23 +48,38 @@ fn setup_libmpv() {
     println!("cargo:rerun-if-env-changed=FLUXPLAY_REQUIRE_LIBMPV");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
 
-    // Windows MSVC: `mpv_ffi` imports `libmpv-2.dll` via `raw-dylib` (no import lib
-    // or headers needed). The app's build.rs delay-loads it so the exe still starts without the DLL and
-    // the player falls back cleanly (`mpv_ffi::libmpv_available`).
+    // Windows (MSVC et MinGW-GNU): `mpv_ffi` importe `libmpv-2.dll` via `raw-dylib`
+    // (pas d'import lib ni d'en-têtes nécessaires). Le build.rs delay-load la DLL
+    // pour que l'exe démarre sans elle et que le player bascule proprement
+    // (`mpv_ffi::libmpv_available`). On émet `fluxplay_has_libmpv` seulement si
+    // la DLL est trouvée (à côté de l'exe, dans MPV_LIB_DIR, ou dans les chemins
+    // d'installation connus) ; sinon le FFI est désactivé et le CLI mpv reste le fallback.
     let target = env::var("TARGET").unwrap_or_default();
-    if target.contains("windows-msvc") {
-        // Covers this crate's own tests/examples; dependents set it in their build.rs.
+    let require = env::var("FLUXPLAY_REQUIRE_LIBMPV").ok().as_deref() == Some("1")
+        || env::var_os("CARGO_FEATURE_STATIC_LINK").is_some()
+        || target.contains("android");
+    if target.contains("windows-msvc") || target.contains("windows-gnu") {
         println!("cargo:rustc-link-arg=/DELAYLOAD:libmpv-2.dll");
         println!("cargo:rustc-link-arg=delayimp.lib");
-        println!("cargo:rustc-cfg=fluxplay_has_libmpv");
+        let dll_dir = discover_mpv_windows_dll();
+        if let Some(dir) = &dll_dir {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+            println!("cargo:rustc-link-lib=mpv");
+        }
+        if dll_dir.is_some() {
+            println!("cargo:rustc-cfg=fluxplay_has_libmpv");
+        } else {
+            let msg = "libmpv-2.dll introuvable sur Windows — placez-la à côté de fluxplay.exe, définissez MPV_LIB_DIR, ou installez mpv. Native FFI désactivée.";
+            if require {
+                panic!("{msg}");
+            }
+            println!("cargo:warning={msg}");
+        }
         return;
     }
 
     let want_static = env::var_os("CARGO_FEATURE_STATIC_LINK").is_some()
         || env::var("FLUXPLAY_STATIC_MPV").ok().as_deref() == Some("1");
-    let require = env::var("FLUXPLAY_REQUIRE_LIBMPV").ok().as_deref() == Some("1")
-        || env::var_os("CARGO_FEATURE_STATIC_LINK").is_some()
-        || env::var("TARGET").unwrap_or_default().contains("android");
 
     let lib_dir = discover_mpv_lib_dir();
     let include_dir = discover_mpv_include_dir(&lib_dir);
@@ -143,6 +158,11 @@ fn setup_libmpv() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/lib");
         } else if is_macos {
             println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/lib");
+        }
+        // Dev builds: aussi trouver la lib système là où build.rs l'a découverte,
+        // pour que `cargo test` fonctionne sans LD_LIBRARY_PATH.
+        if (is_linux || is_macos) && !cross_android {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
         }
     } else if !cross_android && !bundle_rpath && (is_linux || is_macos) {
         // Dev builds: allow finding system libmpv without LD_LIBRARY_PATH.
@@ -304,6 +324,7 @@ fn discover_mpv_lib_dir() -> Option<PathBuf> {
             || candidate.join("libmpv.a").is_file()
             || candidate.join("mpv.lib").is_file()
             || candidate.join("libmpv.dll.a").is_file()
+            || candidate.join("libmpv-2.dll").is_file()
         {
             return Some(candidate);
         }
@@ -318,6 +339,45 @@ fn discover_mpv_lib_dir() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Cherche `libmpv-2.dll` sur Windows dans les chemins d'installation connus
+/// et `MPV_LIB_DIR`. Retourne le dossier contenant la DLL (pour le link-search).
+fn discover_mpv_windows_dll() -> Option<PathBuf> {
+    // MPV_LIB_DIR / MPV_PREFIX ont la priorité.
+    if let Ok(d) = env::var("MPV_LIB_DIR") {
+        let p = PathBuf::from(d);
+        if p.join("libmpv-2.dll").is_file() || p.join("mpv.lib").is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(prefix) = env::var("MPV_PREFIX") {
+        let p = PathBuf::from(&prefix);
+        for sub in ["lib", "bin", ""] {
+            let cand = p.join(sub);
+            if cand.join("libmpv-2.dll").is_file() || cand.join("mpv.lib").is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    // Chemins d'installation classiques (mpv.exe / libmpv-2.dll side-by-side).
+    let candidates: Vec<PathBuf> = [
+        r"C:\Program Files\mpv\lib",
+        r"C:\Program Files\mpv\bin",
+        r"C:\Program Files (x86)\mpv\lib",
+        r"C:\Program Files (x86)\mpv\bin",
+        r"C:\libmpv\lib",
+        r"C:\libmpv\bin",
+        r"C:\msys64\mingw64\bin",
+        r"C:\msys64\clang64\bin",
+        r"C:\tools\mpv",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    candidates
+        .into_iter()
+        .find(|cand| cand.join("libmpv-2.dll").is_file() || cand.join("mpv.lib").is_file())
 }
 
 fn is_apple_darwin_arch_cross() -> bool {
@@ -537,6 +597,21 @@ fn candidate_lib_dirs() -> Vec<PathBuf> {
             out.push(PathBuf::from(&p).join("lib"));
             out.push(PathBuf::from(&p).join("opt/mpv/lib"));
             out.push(PathBuf::from(&p).join("opt/ffmpeg/lib"));
+        }
+    }
+    // Chemins Windows (MSVC et MinGW) — `libmpv-2.dll` / `mpv.lib` / `mpv.dll.a`.
+    if cfg!(windows) {
+        for p in [
+            r"C:\Program Files\mpv\lib",
+            r"C:\Program Files\mpv\bin",
+            r"C:\Program Files (x86)\mpv\lib",
+            r"C:\Program Files (x86)\mpv\bin",
+            r"C:\libmpv\lib",
+            r"C:\libmpv\bin",
+            r"C:\msys64\mingw64\bin",
+            r"C:\msys64\clang64\bin",
+        ] {
+            out.push(PathBuf::from(p));
         }
     }
     out.extend([
