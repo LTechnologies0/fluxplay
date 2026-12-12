@@ -994,14 +994,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         }
         // This runs on every new frame. A blocking mpv lock here waits behind
         // the render thread and freezes the picture for as long as that wait.
-        #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
-        if self.android_present.uses_native_window() || self.android_present.uses_soft_rgba() {
-            let Some(mpv) = self.try_lock_mpv() else {
-                return;
-            };
-            let fps = format!("{hz}");
-            let _ = mpv.set_property("display-fps-override", &fps);
-        }
+        // `display-fps-override` is a libmpv *option* (frozen after
+        // mpv_initialize) — it is set pre-init in start_libmpv (backend.rs:2703).
+        // Do not touch it post-init via set_property (libmpv rejects runtime
+        // option changes; silent ignore would hide the real Hz).
         self.present_hz = hz;
     }
 
