@@ -24,6 +24,7 @@ APP_CONTENTS="$PKG_ROOT/Applications/FluxPlay.app/Contents"
 echo "==> Construction .pkg $PKG_OUT"
 
 rm -rf "$PKG_ROOT" "$PKG_OUT"
+mkdir -p "$(dirname "$PKG_OUT")"
 mkdir -p "$APP_CONTENTS/MacOS" "$APP_CONTENTS/Resources" "$APP_CONTENTS/Frameworks"
 
 cp packaging/Info.plist "$APP_CONTENTS/Info.plist"
@@ -44,5 +45,10 @@ productbuild --root "$PKG_ROOT" \
   "$PKG_OUT"
 
 echo "OK: $PKG_OUT"
-sha256sum "$PKG_OUT" > "$PKG_OUT.sha256"
-echo "   $(sha256sum "$PKG_OUT" | cut -d' ' -f1)  $(basename "$PKG_OUT")"
+# macOS : sha256sum (coreutils) n'est pas garanti présent ; shasum -a 256 l'est.
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$(dirname "$PKG_OUT")" && sha256sum "$(basename "$PKG_OUT")" > "$(basename "$PKG_OUT").sha256")
+else
+  (cd "$(dirname "$PKG_OUT")" && shasum -a 256 "$(basename "$PKG_OUT")" > "$(basename "$PKG_OUT").sha256")
+fi
+echo "   $(awk '{print $1}' "$PKG_OUT.sha256")  $(basename "$PKG_OUT")"

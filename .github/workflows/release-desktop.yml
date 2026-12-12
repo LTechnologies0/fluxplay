@@ -36,6 +36,15 @@ jobs:
             target: aarch64-unknown-linux-gnu
             bin: fluxplay
             require_libmpv: "1"
+          # macOS (natif, runner Apple Silicon). Le cross-build x86_64 sur Apple
+          # Silicon est impossible sans libmpv x86_64 (brew n'installe que arm64).
+          # Réintégré après les gardes FFmpeg Linux-only (0e05c3db, 252594b3) :
+          # le build aarch64-apple-darwin passe (runs #35/#36 success).
+          - artifact: fluxplay-macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bin: fluxplay
+            require_libmpv: "0"
           - artifact: fluxplay-windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -639,6 +648,8 @@ jobs:
       - package-appimage
       - package-flatpak
       - package-snap
+      - package-dmg
+      - package-pkg
       - package-msi
       - package-exe-installer
       - package-aab
@@ -655,104 +666,18 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Télécharger fluxplay-linux-x86_64
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-linux-x86_64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: error
-      - name: Télécharger fluxplay-linux-aarch64
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-linux-aarch64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: error
-      - name: Télécharger fluxplay-windows-x86_64
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-windows-x86_64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: error
-      - name: Télécharger les paquets de distribution (optionnels)
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-deb-amd64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-rpm
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-rpm
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-apk-alpine
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-apk-alpine
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-appimage
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-appimage
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-flatpak
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-flatpak
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-snap
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-snap
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-dmg
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-dmg
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-pkg
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-pkg
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-msi
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-msi
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-exe
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-exe
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-aab
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-aab
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
+      # Un seul téléchargement merge-multiple (ci-dessus, sans `name`) récupère
+      # tous les artefacts présents du run. Les anciens pas par nom utilisaient
+      # `if-no-files-found`, input inexistant de download-artifact@v4 : l'action
+      # échouait (« Artifact not found ») dès qu'un paquet optionnel manquait
+      # (run #37 : fluxplay-rpm), sans jamais publier la release.
+      - name: Vérifier les artefacts desktop requis
+        run: |
+          ls -lh artifacts
+          test -f artifacts/fluxplay-linux-x86_64.tar.gz
+          test -f artifacts/fluxplay-linux-aarch64.tar.gz
+          test -f artifacts/fluxplay-macos-aarch64.tar.gz
+          test -f artifacts/fluxplay-windows-x86_64.zip
 
       - name: Générer un fichier SHA256SUMS global
         run: |

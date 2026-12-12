@@ -25,6 +25,7 @@ VOL_NAME="FluxPlay"
 echo "==> Construction .dmg $DMG_OUT"
 
 rm -rf "$DMG_OUT" "$ROOT/target/pkg/dmg"
+mkdir -p "$(dirname "$DMG_OUT")"
 mkdir -p "$APP_CONTENTS/MacOS" "$APP_CONTENTS/Resources" "$APP_CONTENTS/Frameworks"
 
 # Info.plist
@@ -52,5 +53,10 @@ fi
 hdiutil create -srcfolder "$ROOT/target/pkg/dmg" -volname "$VOL_NAME" -ov -format UDZO "$DMG_OUT"
 
 echo "OK: $DMG_OUT"
-sha256sum "$DMG_OUT" > "$DMG_OUT.sha256"
-echo "   $(sha256sum "$DMG_OUT" | cut -d' ' -f1)  $(basename "$DMG_OUT")"
+# macOS : sha256sum (coreutils) n'est pas garanti présent ; shasum -a 256 l'est.
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$(dirname "$DMG_OUT")" && sha256sum "$(basename "$DMG_OUT")" > "$(basename "$DMG_OUT").sha256")
+else
+  (cd "$(dirname "$DMG_OUT")" && shasum -a 256 "$(basename "$DMG_OUT")" > "$(basename "$DMG_OUT").sha256")
+fi
+echo "   $(awk '{print $1}' "$DMG_OUT.sha256")  $(basename "$DMG_OUT")"
