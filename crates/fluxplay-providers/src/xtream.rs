@@ -689,7 +689,10 @@ impl XtreamClient {
             id: s.stream_id,
             name: s.name,
             stream_url: url,
-            poster: s.stream_icon,
+            poster: s
+                .stream_icon
+                .as_deref()
+                .and_then(|raw| resolve_image_path(&self.portal, raw)),
             plot: s.plot,
             year: s.year.or(s.release_date).or(s.release_date_camel),
             rating: s.rating,
@@ -712,11 +715,23 @@ impl XtreamClient {
     }
 
     fn series_item(&self, s: XcSeries, category_fallback: Option<&str>) -> SeriesItem {
+        let cover = s
+            .cover
+            .as_deref()
+            .and_then(|raw| resolve_image_path(&self.portal, raw))
+            .or_else(|| {
+                s.cover_big
+                    .as_deref()
+                    .and_then(|raw| resolve_image_path(&self.portal, raw))
+            });
         SeriesItem {
             id: s.series_id,
             name: s.name,
-            cover: s.cover.or(s.cover_big.clone()),
-            banner: s.cover_big,
+            cover,
+            banner: s
+                .cover_big
+                .as_deref()
+                .and_then(|raw| resolve_image_path(&self.portal, raw)),
             plot: s.plot,
             year: s.year.or(s.release_date).or(s.release_date_camel),
             rating: s.rating,
@@ -851,7 +866,10 @@ impl XtreamClient {
     pub async fn series_info(&self, series_id: &str) -> Result<SeriesItem> {
         debug!(%series_id, "series_info");
         let value = self
-            .get_json_action("get_series_info", &[("series_id", series_id)])
+            .get_json_action(
+                "get_series_info",
+                &[("series_id", series_id), ("series", series_id)],
+            )
             .await?;
 
         let info = value.get("info").cloned().unwrap_or(Value::Null);
@@ -864,10 +882,12 @@ impl XtreamClient {
             .get("cover")
             .and_then(|v| v.as_str())
             .map(str::to_string)
+            .and_then(|raw| resolve_image_path(&self.portal, &raw))
             .or_else(|| {
                 info.get("cover_big")
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
+                    .and_then(|raw| resolve_image_path(&self.portal, &raw))
             });
         let banner = info
             .get("backdrop_path")
@@ -881,10 +901,12 @@ impl XtreamClient {
                         .map(str::to_string)
                 }
             })
+            .and_then(|raw| resolve_image_path(&self.portal, &raw))
             .or_else(|| {
                 info.get("cover_big")
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
+                    .and_then(|raw| resolve_image_path(&self.portal, &raw))
             });
         let plot = media_plot(&info);
         // "2025-03-01" → "2025"
@@ -1076,7 +1098,8 @@ impl XtreamClient {
             .or_else(|| info.get("cover_big"))
             .or_else(|| info.get("cover"))
             .and_then(|v| v.as_str())
-            .map(str::to_string);
+            .map(str::to_string)
+            .and_then(|raw| resolve_image_path(&self.portal, &raw));
 
         let plot = media_plot(&info);
 
@@ -1207,6 +1230,30 @@ impl XtreamClient {
         };
         self.map_series_dump(arr)
     }
+}
+
+/// Résout un chemin d'image relatif contre l'origine du portail.
+/// Les panneaux Xtream renvoient tantôt des URLs absolues, tantôt des chemins
+/// commençant par `/` (ex: `/images/movie.jpg`, `/covers/123.jpg`).
+/// Retourne `raw` inchangé s'il est déjà absolu ou vide.
+fn resolve_image_path(portal: &Url, raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return Some(raw.to_string());
+    }
+    // `//host/path` → `https://host/path`
+    if let Some(path) = raw.strip_prefix("//") {
+        return Some(format!("https://{path}"));
+    }
+    // `/path` → résolu contre l'origine du portail
+    raw.strip_prefix('/').and_then(|path| {
+        let mut u = portal.clone();
+        u.set_path("");
+        u.join(path).ok().map(|u| u.to_string())
+    })
 }
 
 /// `2024-05-02` and `08 May 2026` both carry a year. The first four characters do not.
@@ -1775,5 +1822,165 @@ mod tests {
             &json!({ "info": { "movie_image": "/images/ep.jpg" } }),
         );
         assert_eq!(still.as_deref(), Some("http://panel.example:8080/images/ep.jpg"));
+    }
+
+    #[test]
+    fn resolve_image_path_handles_absolute_and_relative() {
+        let portal = Url::parse("http://panel.example:8080/").unwrap();
+
+        // URL absolue inchangée
+        assert_eq!(
+            resolve_image_path(&portal, "http://cdn.example/img.jpg"),
+            Some("http://cdn.example/img.jpg".to_string())
+        );
+        assert_eq!(
+            resolve_image_path(&portal, "https://cdn.example/img.jpg"),
+            Some("https://cdn.example/img.jpg".to_string())
+        );
+
+        // Chemin relatif résolu contre l'origine du portail
+        assert_eq!(
+            resolve_image_path(&portal, "/images/movie.jpg"),
+            Some("http://panel.example:8080/images/movie.jpg".to_string())
+        );
+
+        // URL protocole-relative //
+        assert_eq!(
+            resolve_image_path(&portal, "//cdn.example/img.jpg"),
+            Some("https://cdn.example/img.jpg".to_string())
+        );
+
+        // Vide / whitespace → None
+        assert_eq!(resolve_image_path(&portal, ""), None);
+        assert_eq!(resolve_image_path(&portal, "   "), None);
+    }
+
+    #[test]
+    fn xtream_live_vod_series_deserialize() {
+        // Live stream avec tous les champs Xtream
+        let live: XcLiveStream = serde_json::from_value(json!({
+            "stream_id": "101",
+            "name": "TF1 HD",
+            "stream_icon": "http://cdn.example/icons/tf1.png",
+            "category_id": "1",
+            "epg_channel_id": "tf1.fr",
+            "container_extension": "m3u8",
+            "direct_source": ""
+        }))
+        .unwrap();
+        assert_eq!(live.stream_id, "101");
+        assert_eq!(live.name, "TF1 HD");
+        assert_eq!(live.stream_icon.as_deref(), Some("http://cdn.example/icons/tf1.png"));
+        assert_eq!(live.category_id.as_deref(), Some("1"));
+        assert_eq!(live.epg_channel_id.as_deref(), Some("tf1.fr"));
+        assert_eq!(live.container_extension.as_deref(), Some("m3u8"));
+        assert_eq!(live.direct_source.as_deref(), None);
+
+        // VOD stream
+        let vod: XcVodStream = serde_json::from_value(json!({
+            "stream_id": "5001",
+            "name": "Inception (2010)",
+            "stream_icon": "/images/movies/inception.jpg",
+            "category_id": "2",
+            "container_extension": "mkv",
+            "plot": "A thief who steals secrets...",
+            "year": "2010",
+            "rating": "8.8",
+            "genre": "Action, Sci-Fi",
+            "imdb_id": "tt1375666",
+            "added": 1609459200
+        }))
+        .unwrap();
+        assert_eq!(vod.stream_id, "5001");
+        assert_eq!(vod.container_extension.as_deref(), Some("mkv"));
+        assert_eq!(vod.imdb_id.as_deref(), Some("tt1375666"));
+
+        // Série
+        let series: XcSeries = serde_json::from_value(json!({
+            "series_id": "9001",
+            "name": "Breaking Bad",
+            "cover": "/images/series/bb.jpg",
+            "cover_big": "http://cdn.example/bb_big.jpg",
+            "plot": "A chemistry teacher...",
+            "year": "2008",
+            "rating": "9.5",
+            "genre": "Drama, Crime",
+            "imdb_id": "tt0903747",
+            "cast": "Bryan Cranston, Aaron Paul",
+            "director": "Vince Gilligan",
+            "episode_run_time": "45 min",
+            "category_id": "3",
+            "added": 1609459200
+        }))
+        .unwrap();
+        assert_eq!(series.series_id, "9001");
+        assert_eq!(series.episode_run_time.as_deref(), Some("45 min"));
+        assert_eq!(series.cast.as_deref(), Some("Bryan Cranston, Aaron Paul"));
+    }
+
+    #[test]
+    fn xtream_api_url_encodes_credentials_and_action() {
+        let c = client();
+        let url = c.api_url(Some("get_live_streams")).unwrap();
+        let query = url.query().unwrap();
+        assert!(query.contains("username=u"));
+        assert!(query.contains("password=p"));
+        assert!(query.contains("action=get_live_streams"));
+        // Le chemin pointe vers player_api.php
+        assert!(url.path().ends_with("/player_api.php"));
+    }
+
+    #[test]
+    fn vod_item_resolves_relative_poster() {
+        let c = client();
+        let s = XcVodStream {
+            stream_id: "7".into(),
+            name: "Film".into(),
+            stream_icon: Some("/posters/film.jpg".into()),
+            category_id: Some("2".into()),
+            container_extension: Some("mp4".into()),
+            direct_source: None,
+            plot: None,
+            year: None,
+            release_date: None,
+            release_date_camel: None,
+            rating: None,
+            genre: None,
+            imdb_id: None,
+            added: None,
+        };
+        let item = c.vod_item(s, None);
+        assert_eq!(
+            item.poster.as_deref(),
+            Some("http://panel.example:8080/posters/film.jpg")
+        );
+    }
+
+    #[test]
+    fn series_item_resolves_relative_cover() {
+        let c = client();
+        let s = XcSeries {
+            series_id: "9".into(),
+            name: "Serie".into(),
+            cover: Some("/covers/serie.jpg".into()),
+            cover_big: None,
+            plot: None,
+            year: None,
+            release_date: None,
+            release_date_camel: None,
+            rating: None,
+            genre: None,
+            imdb_id: None,
+            cast: None,
+            director: None,
+            episode_run_time: None,
+            category_id: None,
+            added: None,
+        };
+        let item = c.series_item(s, None);
+        assert_eq!(
+            item.cover.as_deref(),
+            Some("http://panel.example:8080/covers/serie.jpg")
+        );
     }
 }
