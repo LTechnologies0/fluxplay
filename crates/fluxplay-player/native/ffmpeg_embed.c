@@ -1,6 +1,9 @@
 /* Embedded FFmpeg player — demux + decode video to RGBA for iced software stage.
  * Audio is decoded, resampled to S16LE stereo, and played via pw-play/pacat.
+ * Linux only: macOS and Windows do not have the required FFmpeg headers/symbols.
  */
+#if defined(__linux__)
+
 #include "ffmpeg_embed.h"
 
 #include <libavcodec/avcodec.h>
@@ -2457,3 +2460,4 @@ done:
     fprintf(stderr, "flux_ffmpeg: decode loop exit frames=%d\n", frames_out);
     return NULL;
 }
+#endif /* defined(__linux__) */
