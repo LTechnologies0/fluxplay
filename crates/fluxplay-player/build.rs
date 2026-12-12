@@ -27,14 +27,18 @@ fn main() {
     if env::var_os("CARGO_FEATURE_NATIVE_MPV").is_some() {
         setup_libmpv();
     }
-    // FFmpeg C embed: Linux desktop only (pw-play/pacat sinks; no CoreAudio/WASAPI yet).
-    // Android uses libmpv OpenSLES + soft RGBA.
-    let is_linux_desktop = target.contains("linux") && !is_android;
-    if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && is_linux_desktop {
+    // FFmpeg C embed: desktop platforms (Linux, macOS, Windows). Android uses libmpv
+    // OpenSLES + soft RGBA; iOS/tvOS/watchOS/visionOS have no FFmpeg embed target yet.
+    let is_desktop = !is_android
+        && !target.contains("ios")
+        && !target.contains("tvos")
+        && !target.contains("watchos")
+        && !target.contains("visionos");
+    if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && is_desktop {
         setup_ffmpeg();
-    } else if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && !is_linux_desktop {
+    } else if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && !is_desktop {
         println!(
-            "cargo:warning=native-ffmpeg skipped on {target} (Linux desktop only; use libmpv)"
+            "cargo:warning=native-ffmpeg skipped on {target} (mobile/console; use libmpv or CLI)"
         );
     }
 }
@@ -599,7 +603,7 @@ fn candidate_lib_dirs() -> Vec<PathBuf> {
             out.push(PathBuf::from(&p).join("opt/ffmpeg/lib"));
         }
     }
-    // Chemins Windows (MSVC et MinGW) — `libmpv-2.dll` / `mpv.lib` / `mpv.dll.a`.
+    // Chemins Windows (MSVC et MinGW) — libmpv et FFmpeg.
     if cfg!(windows) {
         for p in [
             r"C:\Program Files\mpv\lib",
@@ -610,6 +614,12 @@ fn candidate_lib_dirs() -> Vec<PathBuf> {
             r"C:\libmpv\bin",
             r"C:\msys64\mingw64\bin",
             r"C:\msys64\clang64\bin",
+            r"C:\ffmpeg\lib",
+            r"C:\ffmpeg\bin",
+            r"C:\Program Files\ffmpeg\lib",
+            r"C:\Program Files\ffmpeg\bin",
+            r"C:\Program Files (x86)\ffmpeg\lib",
+            r"C:\Program Files (x86)\ffmpeg\bin",
         ] {
             out.push(PathBuf::from(p));
         }
@@ -651,6 +661,12 @@ fn candidate_include_dirs() -> Vec<PathBuf> {
         // Debian/Ubuntu multiarch (libav*-dev install headers here).
         PathBuf::from("/usr/include/x86_64-linux-gnu"),
         PathBuf::from("/usr/include/aarch64-linux-gnu"),
+        // Chemins Windows (MSVC et MinGW) — headers FFmpeg.
+        PathBuf::from(r"C:\ffmpeg\include"),
+        PathBuf::from(r"C:\Program Files\ffmpeg\include"),
+        PathBuf::from(r"C:\Program Files (x86)\ffmpeg\include"),
+        PathBuf::from(r"C:\msys64\mingw64\include"),
+        PathBuf::from(r"C:\msys64\clang64\include"),
     ]);
     out
 }
