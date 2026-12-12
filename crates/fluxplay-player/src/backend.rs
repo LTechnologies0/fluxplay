@@ -1149,37 +1149,69 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
     }
 
     /// Rebind MediaCodec Surface after rotate / Surface recreate (gen bump).
+    ///
+    /// `wid` est une **option libmpv gelée après `mpv_initialize`** : on ne peut
+    /// pas la changer à chaud par `set_property_i64("wid", …)`. L'appel post-init
+    /// était un comportement spécifique à mpv-android (fonctionne sur certains
+    /// builds, sémantiquement faux ailleurs) qui échouait silencieusement.
+    ///
+    /// Deux cas :
+    /// 1. Handle `LibMpv` **non encore initialisé** : on stocke le `wid` dans
+    ///    `opts.android_surface_wid` ; il sera appliqué **pré-init** au prochain
+    ///    `start_libmpv` (`mpv.set_option_i64("wid", wid)`). Retourne `true`.
+    /// 2. Handle **déjà initialisé** : on détache l'ancienne surface, on détruit
+    ///    le handle `LibMpv` (arrêt de la lecture), on stocke le nouveau `wid`,
+    ///    et on retourne `false`. L'appelant doit rouvrir la chaîne
+    ///    (`open_channel` → `play` → `start_libmpv`) pour recréer le handle avec
+    ///    le nouveau wid pré-init et reprendre la lecture.
+    ///    Jamais d'appel no-op silencieux à `set_property_i64("wid")` post-init.
     pub fn rebind_android_surface(&mut self, wid: i64, wh: Option<(u32, u32)>) -> bool {
         if !self.android_present.uses_surface() {
             return false;
         }
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         {
-            let Some(mpv) = self.lock_mpv() else {
+            if self.libmpv.is_some() {
+                // Handle déjà initialisé : le wid est gelé après mpv_initialize.
+                // On ne peut pas le changer post-init — il faut reconstruire.
+                self.stop_soft_pump();
+                if let Some(arc) = self.libmpv.take() {
+                    match std::sync::Arc::try_unwrap(arc) {
+                        Ok(m) => {
+                            let mpv = m.into_inner().unwrap_or_else(|e| e.into_inner());
+                            // Best-effort detach avant shutdown (vo=null, force-window=no).
+                            // `wid=0` post-init fait partie du teardown (nettoyage du binding),
+                            // pas d'un rebind vers un nouveau Surface.
+                            let _ = mpv.set_property("vo", "null");
+                            let _ = mpv.set_property("force-window", "no");
+                            let _ = mpv.set_property_i64("wid", 0);
+                            mpv.shutdown();
+                        }
+                        Err(arc) => drop(arc),
+                    }
+                }
+                self.backend = None;
+                self.opts.android_surface_wid = Some(wid);
+                if let Some((w, h)) = wh {
+                    self.opts.android_surface_wh = Some((w, h));
+                }
+                info!(
+                    wid,
+                    ?wh,
+                    "android Surface rebind: handle détruit (wid gelé post-init) — l'appelant doit rouvrir la chaîne pour appliquer le nouveau wid pré-init"
+                );
                 return false;
-            };
-            // mpv-android: ensure VO is active when surface returns.
-            if self.android_present == crate::AndroidPresentMode::SurfaceEmbed {
-                let _ = mpv.set_property("vo", "mediacodec_embed");
-            } else if self.android_present == crate::AndroidPresentMode::GpuEgl {
-                let _ = mpv.set_property("vo", "gpu");
             }
-            let _ = mpv.set_property("force-window", "yes");
-            let ok = mpv.set_property_i64("wid", wid).is_ok();
-            if !ok {
-                warn!(wid, "android Surface wid rebind failed");
-                return false;
-            }
-            if let Some((w, h)) = wh {
-                let size = format!("{w}x{h}");
-                let _ = mpv.set_property("android-surface-size", &size);
-            }
-            drop(mpv);
+            // Pas encore initialisé : le wid sera appliqué pré-init.
+            self.opts.android_surface_wid = Some(wid);
             if let Some((w, h)) = wh {
                 self.opts.android_surface_wh = Some((w, h));
             }
-            self.opts.android_surface_wid = Some(wid);
-            info!(wid, ?wh, "android Surface wid rebound");
+            info!(
+                wid,
+                ?wh,
+                "android Surface wid stocké — appliqué pré-init au prochain start_libmpv"
+            );
             true
         }
         #[cfg(not(all(feature = "native-mpv", fluxplay_has_libmpv)))]

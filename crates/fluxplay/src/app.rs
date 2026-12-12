@@ -90,6 +90,11 @@ pub(crate) fn run_daemon_android(app: android_activity::AndroidApp) -> iced::Res
 
 /// Quiet time after the last scroll event before a fling counts as stopped.
 const BROWSE_SETTLE_AFTER: std::time::Duration = std::time::Duration::from_millis(180);
+/// Durée de validité du cache `force_probe` (resize / changement d'onglet).
+/// Plus longue que le cache périodique (5s) pour éviter de relancer
+/// `lspci`/`xrandr`/`wlr-randr` à chaque événement. Le cache périodique
+/// (`probe_stale_after = 5s`) reste pour le path `PlayerChromeTick` (force_probe=false).
+const PROBE_STALE_AFTER_FORCED: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Window / taskbar icon (the `.exe` icon itself is embedded by `build.rs`).
 #[cfg(not(target_os = "android"))]
@@ -505,6 +510,10 @@ struct FluxPlay {
     /// Cached hardware probe (monitor + GPU).
     display_probe: DisplayProbe,
     display_probe_at: std::time::Instant,
+    /// Dernier probe forcé (resize / changement d'onglet). Cache séparé avec une
+    /// durée de validité plus longue que le cache périodique (5s) pour éviter de
+    /// relancer `lspci`/`xrandr`/`wlr-randr` à chaque tick.
+    force_probe_at: std::time::Instant,
     /// Resolved GUI / video FPS ceilings from prefs + probe + stage.
     display_caps: DisplayCaps,
     /// Indices into `bundle.channels` / `vod` / `series` for the current browse filter.
@@ -1343,6 +1352,7 @@ impl FluxPlay {
             vod_shelf_by_title: std::collections::HashMap::new(),
             display_probe: display_caps::boot_probe(),
             display_probe_at: std::time::Instant::now(),
+            force_probe_at: std::time::Instant::now(),
             display_caps: display_caps::resolve_caps(
                 FpsCapPref::Auto,
                 FpsCapPref::Auto,
@@ -1678,9 +1688,15 @@ impl FluxPlay {
     }
 
     fn refresh_display_caps(&mut self, force_probe: bool) {
-        if force_probe || self.display_probe_at.elapsed() >= display_caps::probe_stale_after() {
+        let now = std::time::Instant::now();
+        let stale_periodic = now.duration_since(self.display_probe_at) >= display_caps::probe_stale_after();
+        let stale_forced = force_probe && now.duration_since(self.force_probe_at) >= PROBE_STALE_AFTER_FORCED;
+        if stale_periodic || stale_forced {
             self.display_probe = display_caps::boot_probe();
-            self.display_probe_at = std::time::Instant::now();
+            self.display_probe_at = now;
+            if force_probe {
+                self.force_probe_at = now;
+            }
         }
         // Soft budget must use soft RGBA pixels (≤1080p unless UHD), NOT raw window
         // size — a 4K stage with 1080p soft present was wrongly forced to 30 fps.
@@ -9981,6 +9997,25 @@ impl FluxPlay {
             let wh = (st.w >= 64 && st.h >= 64).then_some((st.w, st.h));
             if self.session.native.rebind_android_surface(wid, wh) {
                 self.android_surface_gen = st.gen;
+            } else if self.session.channel.is_some() {
+                // Le handle LibMpv a été détruit (wid gelé après mpv_initialize) :
+                // rouvrir la chaîne pour reprendre sur le nouveau Surface. Le nouveau
+                // wid est appliqué pré-init par start_libmpv (pas d'appel post-init).
+                let ch = self.session.channel.clone().unwrap();
+                self.player_close_gen = self.player_close_gen.wrapping_add(1);
+                self.invalidate_soft_stage(false);
+                self.apply_source_headers_for(&ch);
+                crate::android_bridge::request_audio_focus();
+                match self.session.open_channel(ch) {
+                    Ok(()) => {
+                        self.android_surface_gen = st.gen;
+                        self.android_surface_misses = 0;
+                        tracing::info!(wid, ?wh, "android chaîne rouverte après rebind Surface (nouveau wid pré-init)");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "android réouverture après rebind Surface échouée");
+                    }
+                }
             }
         }
         let caps = crate::android_bridge::poll_android_device_caps();
