@@ -27,18 +27,14 @@ fn main() {
     if env::var_os("CARGO_FEATURE_NATIVE_MPV").is_some() {
         setup_libmpv();
     }
-    // FFmpeg C embed: desktop platforms (Linux, macOS, Windows). Android uses libmpv
-    // OpenSLES + soft RGBA; iOS/tvOS/watchOS/visionOS have no FFmpeg embed target yet.
-    let is_desktop = !is_android
-        && !target.contains("ios")
-        && !target.contains("tvos")
-        && !target.contains("watchos")
-        && !target.contains("visionos");
-    if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && is_desktop {
+    // FFmpeg C embed: Linux desktop only (libavutil/swscale APIs; macOS/Windows
+    // lack the required headers/symbols). Android uses libmpv OpenSLES + soft RGBA.
+    let is_linux_desktop = target.contains("linux") && !is_android;
+    if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && is_linux_desktop {
         setup_ffmpeg();
-    } else if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && !is_desktop {
+    } else if env::var_os("CARGO_FEATURE_NATIVE_FFMPEG").is_some() && !is_linux_desktop {
         println!(
-            "cargo:warning=native-ffmpeg skipped on {target} (mobile/console; use libmpv or CLI)"
+            "cargo:warning=native-ffmpeg skipped on {target} (Linux desktop only; use libmpv)"
         );
     }
 }
