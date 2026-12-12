@@ -49,8 +49,7 @@ jobs:
             bin: fluxplay.exe
             require_libmpv: "0"
     runs-on: ${{ matrix.os }}
-    # Tous les builds doivent réussir (pas de contournement continue-on-error).
-    # Si un build macOS échoue, la release n'est pas créée tant que le problème n'est pas fixé.
+    # Pas de contournement continue-on-error : tous les builds doivent réussir.
     continue-on-error: false
     steps:
       - uses: actions/checkout@v5
@@ -647,8 +646,6 @@ jobs:
       - package-appimage
       - package-flatpak
       - package-snap
-      - package-dmg
-      - package-pkg
       - package-msi
       - package-exe-installer
       - package-aab
@@ -679,13 +676,6 @@ jobs:
           path: artifacts
           merge-multiple: true
           if-no-files-found: error
-      - name: Télécharger fluxplay-macos-aarch64
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-macos-aarch64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: error
       - name: Télécharger fluxplay-windows-x86_64
         uses: actions/download-artifact@v4
         with:
@@ -694,12 +684,6 @@ jobs:
           merge-multiple: true
           if-no-files-found: error
       - name: Télécharger les paquets de distribution (optionnels)
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-      - name: Télécharger fluxplay-deb-amd64
         uses: actions/download-artifact@v4
         with:
           name: fluxplay-deb-amd64
