@@ -36,13 +36,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             bin: fluxplay
             require_libmpv: "1"
-          # macOS (natif, runner Apple Silicon). Le cross-build x86_64 sur Apple
-          # Silicon est impossible sans libmpv x86_64 (brew n'installe que arm64).
-          - artifact: fluxplay-macos-aarch64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            bin: fluxplay
-            require_libmpv: "0"
           - artifact: fluxplay-windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
