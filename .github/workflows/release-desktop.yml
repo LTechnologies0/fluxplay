@@ -36,12 +36,8 @@ jobs:
             target: aarch64-unknown-linux-gnu
             bin: fluxplay
             require_libmpv: "1"
-          # Intel macOS is cross-built on Apple Silicon runners — host brew libmpv is arm64.
-          - artifact: fluxplay-macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            bin: fluxplay
-            require_libmpv: "0"
+          # macOS (natif, runner Apple Silicon). Le cross-build x86_64 sur Apple
+          # Silicon est impossible sans libmpv x86_64 (brew n'installe que arm64).
           - artifact: fluxplay-macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
@@ -697,14 +693,6 @@ jobs:
           path: artifacts
           merge-multiple: true
           if-no-files-found: error
-      - name: Télécharger fluxplay-macos-x86_64 (best-effort, cross-build flaky)
-        uses: actions/download-artifact@v4
-        with:
-          name: fluxplay-macos-x86_64
-          path: artifacts
-          merge-multiple: true
-          if-no-files-found: warn
-
       - name: Télécharger les paquets de distribution (optionnels)
         uses: actions/download-artifact@v4
         with:
