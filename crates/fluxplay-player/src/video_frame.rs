@@ -165,6 +165,7 @@ pub struct GpuFrame {
 }
 
 impl GpuFrame {
+    #[allow(dead_code)]
     pub(crate) fn new(slots: Arc<dyn Any + Send + Sync>, slot: u32, release: Arc<SlotRelease>) -> Self {
         Self {
             slots,
@@ -194,6 +195,7 @@ pub(crate) struct SlotRelease {
 }
 
 impl SlotRelease {
+    #[allow(dead_code)]
     pub(crate) fn take(&self) -> u32 {
         self.released.swap(0, Ordering::AcqRel)
     }
@@ -245,6 +247,7 @@ pub fn video_stage_ready() -> bool {
     STAGE_READY.load(Ordering::Acquire)
 }
 
+#[allow(dead_code)]
 pub(crate) fn video_stage() -> Option<Arc<dyn GpuStage>> {
     STAGE.read().ok()?.clone()
 }

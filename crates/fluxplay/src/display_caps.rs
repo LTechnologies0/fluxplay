@@ -765,7 +765,7 @@ fn probe_drm_sysfs() -> Option<(String, u32, u32, u32)> {
             .to_string();
         connected.push((nice, hz, w, h));
     }
-    connected.sort_by(|a, b| rank_connector(&a.0).cmp(&rank_connector(&b.0)));
+    connected.sort_by_key(|a| rank_connector(&a.0));
     connected.into_iter().next()
 }
 

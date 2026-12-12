@@ -64,13 +64,13 @@ fn run_one(url: &str, pref: PlayerBackendPref) -> Result<(), String> {
         .unwrap_or(if remote { 8 } else { 10 });
 
     println!("── engine={pref:?} url={url} wait={secs}s min_frames={min_frames}");
-    let mut opts = PlayOptions::default();
-    opts.preferred = pref;
-    opts.hwdec = true;
     // Match real IPTV clients — some CDNs are picky / flaky on UA.
-    opts.user_agent = Some(
-        env::var("FLUXPLAY_TEST_UA").unwrap_or_else(|_| "IPTVSmartersPlayer".into()),
-    );
+    let opts = PlayOptions {
+        preferred: pref,
+        hwdec: true,
+        user_agent: Some(env::var("FLUXPLAY_TEST_UA").unwrap_or_else(|_| "IPTVSmartersPlayer".into())),
+        ..Default::default()
+    };
 
     let mut session = StreamSession::with_options(opts);
     let tw: u32 = env::var("FLUXPLAY_TEST_W").ok().and_then(|s| s.parse().ok()).unwrap_or(1280);
@@ -103,7 +103,7 @@ fn run_one(url: &str, pref: PlayerBackendPref) -> Result<(), String> {
 
     // Native GPU / ffplay: no soft RGBA — success = stays alive (Jellyfin/Celluloid model).
     if !session.has_embedded_video() {
-        let end = Instant::now() + Duration::from_secs(secs.min(3).max(1));
+        let end = Instant::now() + Duration::from_secs(secs.clamp(1, 3));
         while Instant::now() < end {
             if !session.native.is_running() {
                 session.stop();

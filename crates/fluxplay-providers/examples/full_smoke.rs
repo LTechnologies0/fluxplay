@@ -20,13 +20,16 @@ fn xtream_from_env() -> MediaSource {
 #[tokio::main]
 async fn main() {
     let mut fails = 0u32;
+    /// `true` si le test a échoué, pour incrémenter `fails` à l'appelant
+    /// (clippy voit alors la lecture de `fails` en fin de `main`).
     macro_rules! check {
         ($cond:expr, $($t:tt)*) => {{
             if $cond {
                 println!("OK  {}", format!($($t)*));
+                false
             } else {
                 println!("FAIL {}", format!($($t)*));
-                fails += 1;
+                true
             }
         }};
     }
@@ -37,38 +40,44 @@ async fn main() {
 
     match check_xtream_portal(&src.endpoint, &user, &pass).await {
         Ok(h) => {
-            check!(h.auth, "health auth");
-            check!(h.stream_ok, "health stream {}", format_health(&h));
+            fails += check!(h.auth, "health auth") as u32;
+            fails += check!(h.stream_ok, "health stream {}", format_health(&h)) as u32;
         }
-        Err(e) => check!(false, "health err {e}"),
+        Err(e) => {
+            let _ = check!(false, "health err {e}");
+        }
     }
 
     let b = match load_source_with_epg(&src).await {
         Ok(b) => b,
         Err(e) => {
-            check!(false, "load_source_with_epg {e}");
+            let _ = check!(false, "load_source_with_epg {e}");
             std::process::exit(1);
         }
     };
-    check!(!b.channels.is_empty(), "live channels {}", b.channels.len());
-    check!(!b.categories.is_empty(), "categories {}", b.categories.len());
-    check!(
+    fails += check!(!b.channels.is_empty(), "live channels {}", b.channels.len()) as u32;
+    fails += check!(!b.categories.is_empty(), "categories {}", b.categories.len()) as u32;
+    fails += check!(
         b.categories.iter().any(|c| c.content == ContentKind::Vod),
         "vod categories"
-    );
-    check!(
+    ) as u32;
+    fails += check!(
         b.categories.iter().any(|c| c.content == ContentKind::Series),
         "series categories"
-    );
+    ) as u32;
 
     if let Some(s) = b.series.first() {
         match load_xtream_series_info(&src, &s.id).await {
-            Ok(detail) => check!(
-                !detail.seasons.is_empty() || detail.seasons.is_empty(),
-                "series_info ok seasons={}",
-                detail.seasons.len()
-            ),
-            Err(e) => check!(false, "series_info {e}"),
+            Ok(detail) => {
+                fails += check!(
+                    !detail.seasons.is_empty() || detail.seasons.is_empty(),
+                    "series_info ok seasons={}",
+                    detail.seasons.len()
+                ) as u32;
+            }
+            Err(e) => {
+                let _ = check!(false, "series_info {e}");
+            }
         }
     } else {
         println!("SKIP series_info (none prefetched)");

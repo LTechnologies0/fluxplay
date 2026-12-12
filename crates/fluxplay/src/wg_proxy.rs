@@ -42,6 +42,16 @@ const MAX_HEAD: usize = 16 * 1024;
 const DNS_CACHE_MAX: usize = 1024;
 const SPLICE_BUF: usize = 64 * 1024;
 
+/// [Peer] en cours de parsing : clé publique, prépartagée, endpoint,
+/// AllowedIPs et keepalive, tous optionnels jusqu'à validation.
+type PendingPeer = (
+    Option<[u8; 32]>,
+    Option<[u8; 32]>,
+    Option<SocketAddr>,
+    Vec<IpNet>,
+    Option<u16>,
+);
+
 // ── Profile ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -106,13 +116,9 @@ pub fn parse_profile(conf: &str) -> Result<Profile, String> {
     let mut mtu = None;
     let mut listen_port = None;
     let mut peers: Vec<PeerProfile> = Vec::new();
-    let mut peer: Option<(Option<[u8; 32]>, Option<[u8; 32]>, Option<SocketAddr>, Vec<IpNet>, Option<u16>)> =
-        None;
+    let mut peer: Option<PendingPeer> = None;
 
-    fn finish_peer(
-        peer: Option<(Option<[u8; 32]>, Option<[u8; 32]>, Option<SocketAddr>, Vec<IpNet>, Option<u16>)>,
-        peers: &mut Vec<PeerProfile>,
-    ) -> Result<(), String> {
+    fn finish_peer(peer: Option<PendingPeer>, peers: &mut Vec<PeerProfile>) -> Result<(), String> {
         let Some((public_key, preshared_key, endpoint, allowed_ips, keepalive)) = peer else {
             return Ok(());
         };

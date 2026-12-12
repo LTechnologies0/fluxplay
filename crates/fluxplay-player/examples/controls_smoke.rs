@@ -10,8 +10,10 @@ fn main() {
         "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8".into()
     });
 
-    let mut opts = PlayOptions::default();
-    opts.user_agent = Some("IPTVSmartersPlayer".into());
+    let opts = PlayOptions {
+        user_agent: Some("IPTVSmartersPlayer".into()),
+        ..Default::default()
+    };
     let mut session = StreamSession::with_options(opts);
 
     let ch = Channel {

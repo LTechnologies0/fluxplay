@@ -2374,7 +2374,6 @@ mod tests {
                 Err(_) => eprintln!("(no event for 5 s)"),
             }
         }
-        drop(events);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

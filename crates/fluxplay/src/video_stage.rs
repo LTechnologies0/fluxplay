@@ -118,7 +118,7 @@ impl shader::Primitive for VideoPrimitive {
         if let Some(frame) = frame {
             pipeline.upload(device, queue, frame);
         }
-        let scale = viewport.scale_factor() as f32;
+        let scale = viewport.scale_factor();
         pipeline.write_params(queue, bounds.width * scale, bounds.height * scale, aspect);
     }
 
@@ -623,7 +623,7 @@ mod export {
             width: u32,
             height: u32,
         ) -> Option<fluxplay_player::ExportedSlots> {
-            let row = (width + 1) / 2 * 2 * layout.bytes_per_sample();
+            let row = width.div_ceil(2) * 2 * layout.bytes_per_sample();
             let pitch = row.div_ceil(ROW_ALIGN) * ROW_ALIGN;
             let bytes = pitch as u64 * layout.rows(height) as u64;
             let mut raws = Vec::with_capacity(count);
@@ -852,9 +852,11 @@ mod gpu_tests {
     /// First frame of `clip` that went through RAM (`gpu == false`) or stayed
     /// in VRAM (`gpu == true`), with its still-running session.
     fn first_frame(clip: &str, hwdec: bool, gpu: bool) -> (StreamSession, VideoFrame) {
-        let mut opts = PlayOptions::default();
-        opts.preferred = PlayerBackendPref::Ffmpeg;
-        opts.hwdec = hwdec;
+        let opts = PlayOptions {
+            preferred: PlayerBackendPref::Ffmpeg,
+            hwdec,
+            ..Default::default()
+        };
         let mut session = StreamSession::with_options(opts);
         session.set_video_rect(VideoRect::overlay(0, 0, 640, 360));
         session
@@ -1036,9 +1038,11 @@ mod gpu_tests {
         secs: u64,
         mut show: impl FnMut(&mut StreamSession) -> bool,
     ) -> (u32, f64) {
-        let mut opts = PlayOptions::default();
-        opts.preferred = PlayerBackendPref::Ffmpeg;
-        opts.hwdec = true;
+        let opts = PlayOptions {
+            preferred: PlayerBackendPref::Ffmpeg,
+            hwdec: true,
+            ..Default::default()
+        };
         let mut session = StreamSession::with_options(opts);
         session.set_video_rect(VideoRect::overlay(0, 0, 1920, 1080));
         session

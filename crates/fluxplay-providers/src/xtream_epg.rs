@@ -184,7 +184,7 @@ fn decode_maybe_b64(raw: &str) -> String {
     }
     // Plain words like "Film" are valid base64 too: only accept a decode that is padded
     // to a multiple of 4 and reads as clean text.
-    if t.len() % 4 == 0 {
+    if t.len().is_multiple_of(4) {
         if let Ok(bytes) = B64.decode(t) {
             if let Ok(s) = String::from_utf8(bytes) {
                 let clean = !s.trim().is_empty()

@@ -2500,10 +2500,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         soft_set(&mpv, "input-vo-keyboard", "no");
         // Soft present uploads async via iced — a large offset + framedrop=vo
         // drops real pictures to chase audio (bar, picture, and sound hitch together).
-        if present.uses_soft_rgba() {
-            if mpv.set_option("video-timing-offset", "0").is_err() {
-                soft_set(&mpv, "video-timing-offset", "0");
-            }
+        if present.uses_soft_rgba()
+            && mpv.set_option("video-timing-offset", "0").is_err()
+        {
+            soft_set(&mpv, "video-timing-offset", "0");
         }
         // Android NativeActivity audio + soft-only filters.
         #[cfg(target_os = "android")]

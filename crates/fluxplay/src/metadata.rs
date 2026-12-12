@@ -3222,7 +3222,7 @@ mod tests {
         let q = parse_title_query("Blade Runner 2049 (2017)");
         assert_eq!(q.title, "Blade Runner 2049");
         assert_eq!(q.year.as_deref(), Some("2017"));
-        assert_eq!(fmt_runtime(Some("4294967295:00:00")).is_some(), true);
+        assert!(fmt_runtime(Some("4294967295:00:00")).is_some());
     }
 
     #[test]
