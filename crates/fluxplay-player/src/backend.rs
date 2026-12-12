@@ -3630,6 +3630,7 @@ fn mpv_cmd(ipc: &Path, parts: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fluxplay_core::protocol::StreamScheme;
 
     /// `detect_backends()` retourne toujours une liste non vide, et tout backend
     /// marqué `available` est cohérent (detail renseigné). Sur la plateforme de test,
@@ -3739,5 +3740,102 @@ mod tests {
         // doit pas être émis (build.rs signale un warning et passe en dynamique).
         // Ce test ne fait que vérifier que les deux cfg ne sont pas contradictoires.
         let _ = want_static;
+    }
+
+    /// Aucun schéma courant (http, https, rtmp, rtsp, srt, udp, rtp, quic, file)
+    /// n'est rejeté par le code Rust avant d'atteindre libmpv / FFmpeg / CLI.
+    /// `route()` ne doit pas retourner `Unsupported` pour ces schémas (le rejet
+    /// `file:` est une règle de sécurité séparée, documentée : téléchargements ou
+    /// `FLUXPLAY_ALLOW_FILE=1` uniquement — jamais un refus du schéma lui-même).
+    #[test]
+    fn url_scheme_not_blocked_before_backend() {
+        let playback_ready = [
+            StreamScheme::Http,
+            StreamScheme::Https,
+            StreamScheme::Rtmp,
+            StreamScheme::Rtmps,
+            StreamScheme::Rtsp,
+            StreamScheme::Rtsps,
+            StreamScheme::Srt,
+            StreamScheme::Udp,
+            StreamScheme::Rtp,
+            StreamScheme::Quic,
+            StreamScheme::File,
+        ];
+        for scheme in playback_ready {
+            assert!(
+                scheme.is_playback_ready(),
+                "le schéma {:?} doit être décodable par le backend (libmpv/FFmpeg/CLI)",
+                scheme
+            );
+        }
+
+        // route() ne doit pas rejeter ces schémas avant le backend.
+        let ok_urls = [
+            "http://panel.example/live.ts",
+            "https://panel.example/live.m3u8",
+            "rtmp://panel.example:1935/live",
+            "rtsp://panel.example:554/stream",
+            "srt://panel.example:4200?mode=listener",
+            "udp://239.0.0.1:1234",
+        ];
+        for url in ok_urls {
+            match crate::route(url) {
+                Err(PlayerError::Unsupported(_)) => {
+                    panic!("{url} rejeté par route() avant le backend (Unsupported)")
+                }
+                Err(e) => panic!("{url} a une erreur inattendue avant le backend: {e}"),
+                Ok(_) => {}
+            }
+        }
+
+        // `file:` passe le test is_playback_ready ; son rejet par route() est la règle
+        // de sécurité dossier-de-téléchargements (message distinct), pas un refus du schéma.
+        match crate::route("file:///tmp/any.mkv") {
+            Err(PlayerError::Unsupported(msg)) => {
+                assert!(
+                    msg.contains("file:// refusé"),
+                    "le rejet file: doit être la règle de sécurité, obtenu: {msg}"
+                );
+            }
+            Ok(_) => {}
+            Err(e) => panic!("file: a une erreur inattendue: {e}"),
+        }
+    }
+
+    /// La détection par plateforme ne publie jamais de backend fictif : tout backend
+    /// marqué `available: true` doit porter un `detail` justificatif, et `External`
+    /// est toujours listé (Android = Intent, desktop = lecteurs système détectés).
+    /// Ignoré (non échouant) si aucun backend n'est installé sur la plateforme de test.
+    #[test]
+    fn detect_backends_by_platform() {
+        let backends = detect_backends();
+        assert!(!backends.is_empty(), "detect_backends ne doit pas être vide");
+
+        let mut external_present = false;
+        let mut available_without_detail = 0usize;
+        for b in &backends {
+            assert!(
+                !b.detail.is_empty(),
+                "detail vide pour le backend {:?}",
+                b.id
+            );
+            if b.id == BackendId::External {
+                external_present = true;
+            }
+            if b.available && b.detail.is_empty() {
+                available_without_detail += 1;
+            }
+        }
+        assert_eq!(
+            available_without_detail, 0,
+            "un backend available: true sans detail justificatif"
+        );
+        assert!(
+            external_present,
+            "BackendId::External doit toujours être listé"
+        );
+        // Pas de backend disponible sans justification concrète (libmpv lié, CLI trouvé,
+        // ou Intent Android). La cohérence detail/available est le contrat.
     }
 }

@@ -81,10 +81,12 @@ pub fn target_profile() -> TargetProfile {
                 Platform::MacOs => TargetProfile {
                     platform: Platform::MacOs,
                     ui_shell: "iced (desktop)",
-                    // Native FFmpeg embed is Linux-only (see build.rs).
-                    preferred_backends: &["mpv", "external"],
+                    // native-ffmpeg est compilable sur macOS desktop (build.rs:
+                    // is_desktop inclut apple-darwin) quand FFmpeg 8.x + headers
+                    // sont présents et ABI-cohérents ; sinon fallback mpv/external.
+                    preferred_backends: &["mpv", "ffmpeg", "external"],
                     hw_accel: "videotoolbox",
-                    notes: "mpv + VideoToolbox; IINA/mpv as external fallback",
+                    notes: "mpv + VideoToolbox; FFmpeg embed si ABI OK, IINA/mpv en externe",
                 },
                 Platform::Windows => TargetProfile {
                     platform: Platform::Windows,
