@@ -53,8 +53,9 @@ jobs:
             bin: fluxplay.exe
             require_libmpv: "0"
     runs-on: ${{ matrix.os }}
-    # macOS builds are flaky (cross-build arch mismatch, host brew libmpv arch).
-    continue-on-error: ${{ matrix.os == 'macOS-latest' }}
+    # Tous les builds doivent réussir (pas de contournement continue-on-error).
+    # Si un build macOS échoue, la release n'est pas créée tant que le problème n'est pas fixé.
+    continue-on-error: false
     steps:
       - uses: actions/checkout@v5
         with:
@@ -688,7 +689,7 @@ jobs:
           name: fluxplay-macos-aarch64
           path: artifacts
           merge-multiple: true
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Télécharger fluxplay-windows-x86_64
         uses: actions/download-artifact@v4
         with:
