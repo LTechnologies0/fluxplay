@@ -14,6 +14,7 @@ mod metadata;
 mod names;
 mod network;
 mod translate;
+mod video_cache;
 mod wg_proxy;
 mod wg_tunnel;
 mod party;

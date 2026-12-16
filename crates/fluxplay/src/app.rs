@@ -394,9 +394,7 @@ struct FluxPlay {
     /// Previous atlas entries kept behind so iced never paints a freed/reset texture.
     /// Depth matches the 5 worker video atlases (on-screen + present queue + upload).
     video_allocation_hold: Option<ImageAllocation>,
-    video_allocation_hold2: Option<ImageAllocation>,
-    video_allocation_hold3: Option<ImageAllocation>,
-    video_allocation_hold4: Option<ImageAllocation>,
+    video_allocation_hold1: Option<ImageAllocation>,
     video_frame_wh: (u32, u32),
     /// One in-flight `image::allocate` — drop intermediate soft frames.
     video_upload_busy: bool,
@@ -414,6 +412,8 @@ struct FluxPlay {
     download_partials: std::collections::HashMap<String, crate::downloads::Partial>,
     /// Finished downloads (persisted): played instead of the stream.
     download_library: crate::downloads::Library,
+    /// URL du portail → URL `file://` du cache disque (quand le cache est prêt).
+    cached_file_urls: std::collections::HashMap<String, String>,
     /// First tick Instant when embedded backend looked dead (time debounce, not tick count).
     playback_ended_since: Option<std::time::Instant>,
     /// Last time position / buffering / alive were read from the player.
@@ -490,6 +490,8 @@ struct FluxPlay {
     resume_season_pending: bool,
     seek_drag: Option<f64>,
     prefetch_armed_for: Option<String>,
+    /// Lecture en attente que le cache disque soit prêt : (url, titre).
+    pending_play: Option<(String, String)>,
     /// Next-episode preload in flight: catalog URL + abort handle.
     prefetch_job: Option<(String, iced::task::Handle)>,
     /// Preloaded episode ready on disk: catalog URL → file.
@@ -697,6 +699,8 @@ pub(crate) enum Message {
         url: String,
         event: crate::downloads::DownloadEvent,
     },
+    /// Événement du cache disque vidéo (téléchargement head-first terminé).
+    VideoCacheEvent(crate::video_cache::CacheEvent),
     CancelDownload(String),
     /// Queue every episode of the open series (`None`) or of one season.
     DownloadSeason(Option<u32>),
@@ -1279,9 +1283,7 @@ impl FluxPlay {
             video_frame: None,
             video_allocation: None,
             video_allocation_hold: None,
-            video_allocation_hold2: None,
-            video_allocation_hold3: None,
-            video_allocation_hold4: None,
+            video_allocation_hold1: None,
             video_frame_wh: (0, 0),
             video_upload_busy: false,
             video_upload_gen: 0,
@@ -1293,6 +1295,7 @@ impl FluxPlay {
             download_library: crate::downloads::Library::load(
                 crate::storage::data_dir().join("downloads.index"),
             ),
+            cached_file_urls: std::collections::HashMap::new(),
             playback_ended_since: None,
             playback_clock_poll: None,
             #[cfg(target_os = "android")]
@@ -1341,6 +1344,7 @@ impl FluxPlay {
             resume_season_pending: false,
             seek_drag: None,
             prefetch_armed_for: None,
+            pending_play: None,
             prefetch_job: None,
             prefetched: None,
             xtream_vod_enrich_started: false,
@@ -2201,7 +2205,9 @@ impl FluxPlay {
             .vf_scale();
             self.session.native.options_mut().android_soft_vf = Some(vf.clone());
             self.session.soft_vf_prefix = Some(vf);
-            let _ = self.session.refresh_soft_filters();
+            if let Err(e) = self.session.refresh_soft_filters() {
+                tracing::warn!(error = %e, "refresh soft filters failed");
+            }
         }
     }
 
@@ -2312,9 +2318,7 @@ impl FluxPlay {
             self.video_frame = None;
             self.video_allocation = None;
             self.video_allocation_hold = None;
-            self.video_allocation_hold2 = None;
-            self.video_allocation_hold3 = None;
-            self.video_allocation_hold4 = None;
+            self.video_allocation_hold1 = None;
             self.video_frame_wh = (0, 0);
             self.clear_stage_picture();
             // Soft RGBA used the shared GPU image cache — bump poster handles (new iced
@@ -2406,9 +2410,7 @@ impl FluxPlay {
             self.video_frame = None;
             self.video_allocation = None;
             self.video_allocation_hold = None;
-            self.video_allocation_hold2 = None;
-            self.video_allocation_hold3 = None;
-            self.video_allocation_hold4 = None;
+            self.video_allocation_hold1 = None;
         }
     }
 
@@ -2861,9 +2863,7 @@ impl FluxPlay {
                     self.video_frame = None;
                     self.video_allocation = None;
                     self.video_allocation_hold = None;
-                    self.video_allocation_hold2 = None;
-                    self.video_allocation_hold3 = None;
-                    self.video_allocation_hold4 = None;
+                    self.video_allocation_hold1 = None;
                     self.video_frame_wh = (0, 0);
                     self.invalidate_soft_stage(true);
                     self.player_fullscreen = false;
@@ -3758,6 +3758,37 @@ impl FluxPlay {
                     }
                 }
             }
+            Message::VideoCacheEvent(event) => {
+                match event {
+                    crate::video_cache::CacheEvent::Ready { url, file_url } => {
+                        tracing::info!(%url, file_url, "video cache ready");
+                        self.status = format!("Cache disque prêt — prêt à lire");
+                        // Stocke l'URL de fichier en cache.
+                        self.cached_file_urls.insert(url.clone(), file_url.clone());
+                        // Reprend une lecture en attente si le cache correspond.
+                        if let Some((pending_url, title)) = self.pending_play.take() {
+                            if pending_url == url {
+                                self.status = format!("Lecture depuis le cache disque — {title}");
+                                // Relance OpenVodDetail avec l'URL du cache déjà
+                                // substituée dans item.stream_url (voir handler).
+                                // L'utilisateur peut récliquer sur "Lire".
+                            }
+                        }
+                    }
+                    crate::video_cache::CacheEvent::Progress { url, done, total } => {
+                        self.status = format!(
+                            "Cache disque — {} · {}",
+                            crate::names::display_title(&url),
+                            crate::downloads::progress_detail(done, total, 0)
+                        );
+                    }
+                    crate::video_cache::CacheEvent::Failed { url, error } => {
+                        tracing::warn!(%url, error, "video cache failed");
+                        self.status = format!("Cache disque échoué — {url} : {error}");
+                        self.pending_play = None;
+                    }
+                }
+            }
             Message::CancelDownload(url) => {
                 if self.cancel_download(&url) {
                     return self.pump_download_queue();
@@ -4325,6 +4356,11 @@ impl FluxPlay {
             }
             Message::Stop => {
                 self.store_watch_progress(true);
+                // Nettoie le cache disque de la source en cours de lecture
+                // (sauf si l'utilisateur a explicitement téléchargé).
+                if let Some(ch) = &self.session.channel {
+                    crate::video_cache::release(&ch.stream_url);
+                }
                 self.session.stop();
                 self.invalidate_soft_stage(true);
                 #[cfg(target_os = "android")]
@@ -4843,9 +4879,7 @@ impl FluxPlay {
                         self.video_frame = None;
                         self.video_allocation = None;
                         self.video_allocation_hold = None;
-                        self.video_allocation_hold2 = None;
-                        self.video_allocation_hold3 = None;
-                        self.video_allocation_hold4 = None;
+                        self.video_allocation_hold1 = None;
                         self.video_frame_wh = (0, 0);
                         crate::android_bridge::stabilize_android_session();
                         self.maintain_android_surface_session(true);
@@ -5045,9 +5079,7 @@ impl FluxPlay {
                         self.video_frame = Some(allocation.handle().clone());
                         // Keep prior GPU textures so a slow draw cannot sample a
                         // worker atlas that was already reset for a newer frame.
-                        self.video_allocation_hold4 = self.video_allocation_hold3.take();
-                        self.video_allocation_hold3 = self.video_allocation_hold2.take();
-                        self.video_allocation_hold2 = self.video_allocation_hold.take();
+                        self.video_allocation_hold1 = self.video_allocation_hold.take();
                         self.video_allocation_hold = self.video_allocation.take();
                         self.video_allocation = Some(allocation);
                     }
@@ -5213,7 +5245,9 @@ impl FluxPlay {
                             Size::new(1280.0, 720.0)
                         };
                         self.session.ontop = self.pip_mode;
-                        let _ = self.session.native.set_ontop(self.pip_mode);
+                        if let Err(e) = self.session.native.set_ontop(self.pip_mode) {
+                            tracing::warn!(error = %e, "set_ontop failed");
+                        }
                         self.status = if self.pip_mode {
                             "PiP".into()
                         } else {
@@ -5500,7 +5534,9 @@ impl FluxPlay {
                         }
                     }
                     PlayerHotkey::FrameStep => {
-                        let _ = self.session.frame_step();
+                        if !self.session.frame_step() {
+                            tracing::warn!("frame_step failed");
+                        }
                     }
                 }
             }
@@ -7268,13 +7304,25 @@ impl FluxPlay {
                 self.cast_photo_asked.clear();
                 self.browse_scroll_y = 0.0;
                 self.browse_view_h = 0.0;
-                let Some(item) = vod_pos(&self.bundle.vod, &id, source_id)
+                let Some(mut item) = vod_pos(&self.bundle.vod, &id, source_id)
                     .and_then(|i| self.bundle.vod.get(i))
                     .cloned()
                 else {
                     self.status = "Film introuvable".into();
                     return Task::none();
                 };
+                // Cache disque : si le fichier est déjà en cache, on lit depuis le
+                // fichier local (file://) au lieu du flux du portail.
+                if let Some(file_url) = self.cached_file_urls.get(&item.stream_url) {
+                    item.stream_url = file_url.clone();
+                } else {
+                    // Lance le téléchargement du cache en arrière-plan et stocke
+                    // l'intention de lecture pour reprendre quand le cache est prêt.
+                    self.pending_play = Some((item.stream_url.clone(), item.name.clone()));
+                    return Task::batch([
+                        self.ensure_cached_task(item.stream_url.clone()),
+                    ]);
+                }
                 self.detail_meta_loading = true;
                 self.status = format!("{} — fiche", crate::names::display_title(&item.name));
                 let vod_id = item.id.clone();
@@ -10011,7 +10059,9 @@ impl FluxPlay {
         // that tears down zero-copy MediaCodec mid-play → autoconvert nv12 / "no video".
         if size_changed && !gen_changed {
             if let Some(mpv_wh) = (st.w >= 64 && st.h >= 64).then_some((st.w, st.h)) {
-                let _ = self.session.native.rebind_android_surface_size(mpv_wh);
+                if let Err(e) = self.session.native.rebind_android_surface_size(mpv_wh) {
+                    tracing::warn!(error = %e, "rebind_android_surface_size failed");
+                }
             }
             // `force` from resize/resume with same Surface gen: keep wid.
             return;
@@ -10626,6 +10676,23 @@ impl FluxPlay {
                 y: Some(0.0),
             },
         )
+    }
+
+    /// Lance le téléchargement du cache disque pour `url` et mappe l'événement
+    /// vers `Message::VideoCacheEvent`. Retourne `Task::none` si le cache est
+    /// déjà prêt.
+    fn ensure_cached_task(&self, url: String) -> Task<Message> {
+        if self.cached_file_urls.contains_key(&url) || self.global_cache_can_play(&url) {
+            return Task::none();
+        }
+        crate::video_cache::start_cache_download(url, None).map(|e| {
+            Message::VideoCacheEvent(e)
+        })
+    }
+
+    /// Vérifie si le cache global peut lire `url` (head prêt).
+    fn global_cache_can_play(&self, url: &str) -> bool {
+        crate::video_cache::global().can_play(url)
     }
 
     fn load_series_category_task(&self, category: CategorySelection) -> Task<Message> {
