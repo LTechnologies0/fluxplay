@@ -8113,7 +8113,10 @@ impl FluxPlay {
     /// Fill only the blank lines. A shelf that already names the genre is left as it is.
     fn apply_poster_caption(&mut self, row: &PosterCaption) -> bool {
         let snap = if row.series {
-            self.bundle.series.iter().find(|s| s.id == row.id).map(|s| {
+            // Scope by row.source_id: content ids collide across panels.
+            self.bundle.series.iter().find(|s| {
+                s.id == row.id && row.source_id.is_none_or(|sid| s.source_id == Some(sid))
+            }).map(|s| {
                 (
                     s.year.clone(),
                     s.genre.clone(),
@@ -8124,7 +8127,9 @@ impl FluxPlay {
                 )
             })
         } else {
-            self.bundle.vod.iter().find(|v| v.id == row.id).map(|v| {
+            self.bundle.vod.iter().find(|v| {
+                v.id == row.id && row.source_id.is_none_or(|sid| v.source_id == Some(sid))
+            }).map(|v| {
                 (
                     v.year.clone(),
                     v.genre.clone(),
@@ -8205,7 +8210,11 @@ impl FluxPlay {
                 .filter(|d| d.id == id)
                 .map(|d| d.seasons.clone());
             if let Some(seasons) = seasons {
-                if let Some(updated) = self.bundle.series.iter().find(|s| s.id == id) {
+                // row.source_id / sid scopes the lookup to the right profile:
+                // content ids collide across panels.
+                if let Some(updated) = self.bundle.series.iter().find(|s| {
+                    s.id == id && sid.is_none_or(|sid_val| s.source_id == Some(sid_val))
+                }) {
                     let mut d = updated.clone();
                     if d.seasons.is_empty() {
                         d.seasons = seasons;
@@ -8214,7 +8223,9 @@ impl FluxPlay {
                 }
             }
         } else if self.vod_detail.as_ref().is_some_and(|v| v.id == id) {
-            if let Some(updated) = self.bundle.vod.iter().find(|v| v.id == id) {
+            if let Some(updated) = self.bundle.vod.iter().find(|v| {
+                v.id == id && sid.is_none_or(|sid_val| v.source_id == Some(sid_val))
+            }) {
                 self.vod_detail = Some(updated.clone());
             }
         }
