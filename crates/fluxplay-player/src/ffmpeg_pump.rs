@@ -176,7 +176,7 @@ impl FfmpegPump {
                                         let _ = recycled_t
                                             .lock()
                                             .ok()
-                                            .and_then(|mut r| r.get_or_insert(buf));
+                                            .and_then(|mut r| Some(r.get_or_insert(buf)));
                                     }
                                 }
                             }
