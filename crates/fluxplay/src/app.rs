@@ -2601,7 +2601,14 @@ impl FluxPlay {
     }
 
     fn reload_all_task(&self) -> Task<Message> {
-        let sources: Vec<MediaSource> = self.sources.iter().filter(|s| s.enabled).cloned().collect();
+        // Only sources with auto_refresh are reloaded automatically by the
+        // timers (CatalogFreshnessCheck / catalog_refresh_if_due). Manual
+        // ReloadSource bypasses this filter.
+        let sources: Vec<MediaSource> = self.sources
+            .iter()
+            .filter(|s| s.enabled && s.auto_refresh)
+            .cloned()
+            .collect();
         if sources.is_empty() {
             return Task::none();
         }
