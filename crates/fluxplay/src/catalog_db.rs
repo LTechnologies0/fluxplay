@@ -530,7 +530,10 @@ impl CatalogDb {
         let mut map = HashMap::new();
         let conn = self.conn(source_id)?;
         let mut stmt = conn.prepare(
-            "SELECT id, payload FROM series WHERE source_id = ?1",
+            // Only rows that have been enriched (meta_ok = 1) are candidates for
+            // merge-via-persist. Non-enriched rows are overwritten by the portal
+            // copy on the next sync.
+            "SELECT id, payload FROM series WHERE source_id = ?1 AND meta_ok = 1",
         )?;
         let rows = stmt.query_map(params![sid], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

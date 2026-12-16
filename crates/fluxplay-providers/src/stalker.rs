@@ -1,7 +1,7 @@
 //! Stalker Middleware (MAG / portal.php) client — handshake + channel list.
 
 use fluxplay_core::models::{
-    Category, Channel, ContentKind, MediaSource, PlaylistBundle, SourceKind,
+    Category, Channel, ContentKind, MediaSource, PlaylistBundle, SeriesItem, SourceKind, VodItem,
 };
 use fluxplay_core::protocol::StreamScheme;
 use fluxplay_core::Stopwatch;
@@ -319,16 +319,225 @@ impl StalkerClient {
         }
         categories.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
 
+        // VOD and series in one call each (get_all_vod / get_all_series).
+        // Some portals don't implement these actions — they return an error,
+        // which we swallow and leave the section empty.
+        let (vod, series) = tokio::join!(self.load_all_vod(), self.load_all_series());
+        let vod = vod.unwrap_or_default();
+        let series = series.unwrap_or_default();
+
+        // Add VOD/series categories inferred from item genres so the sidebar
+        // shows shelves even when get_genres only covered live.
+        let mut vod_cat_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        for v in &vod {
+            if let Some(g) = &v.category_id {
+                if !vod_cat_map.contains_key(g) {
+                    categories.push(Category {
+                        id: g.clone(),
+                        name: g.clone(),
+                        content: ContentKind::Vod,
+                        source_id: Some(self.source_id),
+                    });
+                    vod_cat_map.insert(g.clone(), true);
+                }
+            }
+        }
+        let mut series_cat_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        for s in &series {
+            if let Some(g) = &s.category_id {
+                if !series_cat_map.contains_key(g) {
+                    categories.push(Category {
+                        id: g.clone(),
+                        name: g.clone(),
+                        content: ContentKind::Series,
+                        source_id: Some(self.source_id),
+                    });
+                    series_cat_map.insert(g.clone(), true);
+                }
+            }
+        }
+
         info!(
             source_id = %self.source_id,
             channels = channels.len(),
+            vod = vod.len(),
+            series = series.len(),
+            categories = categories.len(),
             "Stalker catalog loaded"
         );
         Ok(PlaylistBundle {
             channels,
             categories,
-            ..Default::default()
+            vod,
+            series,
+            epg: Vec::new(),
         })
+    }
+
+    /// Load all VOD titles from this portal in one call (`get_all_vod`).
+    /// Each item carries its stream `cmd`; the category/genre is taken from
+    /// the item's `genre` field when present.
+    pub async fn load_all_vod(&self) -> Result<Vec<VodItem>> {
+        let _prof = Stopwatch::start("stalker_load_all_vod");
+        debug!(source_id = %self.source_id, "Stalker load_all_vod start");
+        let value = self.request("itv", "get_all_vod", &[]).await?;
+        let arr = value
+            .pointer("/js")
+            .or_else(|| value.pointer("/js/data"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if arr.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+                .unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("VOD")
+                .to_string();
+            let cmd = item
+                .get("cmd")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let stream_url = strip_cmd_prefix(&cmd);
+            if stream_url.is_empty() {
+                continue;
+            }
+            let cover = item
+                .get("cover")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let genre = item
+                .get("genre")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_array().and_then(|a| {
+                    let p: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect();
+                    if p.is_empty() { None } else { Some(p.join(", ")) }
+                })));
+            let year = item
+                .get("production_year")
+                .or_else(|| item.get("year"))
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())));
+            let rating = item
+                .get("rating")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n:.1}"))));
+            let plot = item
+                .get("description")
+                .or_else(|| item.get("plot"))
+                .and_then(|v| v.as_str().map(str::to_string));
+            out.push(VodItem {
+                id,
+                name,
+                stream_url,
+                poster: cover,
+                plot,
+                year,
+                rating,
+                category_id: genre.clone(),
+                genre,
+                imdb_id: None,
+                actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
+                director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
+                writer: None,
+                runtime: item.get("duration").and_then(|v| v.as_str().map(str::to_string)),
+                rated: None,
+                awards: None,
+                language: None,
+                country: None,
+                source_id: Some(self.source_id),
+                added: None,
+            });
+        }
+        info!(source_id = %self.source_id, vod = out.len(), "Stalker VOD loaded");
+        Ok(out)
+    }
+
+    /// Load all series from this portal in one call (`get_all_series`).
+    /// Seasons/episodes are fetched per-series on demand via `series_info`-like
+    /// paths; here we load the series list with placeholder empty seasons.
+    pub async fn load_all_series(&self) -> Result<Vec<SeriesItem>> {
+        let _prof = Stopwatch::start("stalker_load_all_series");
+        debug!(source_id = %self.source_id, "Stalker load_all_series start");
+        let value = self.request("itv", "get_all_series", &[]).await?;
+        let arr = value
+            .pointer("/js")
+            .or_else(|| value.pointer("/js/data"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if arr.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+                .unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Series")
+                .to_string();
+            let cover = item
+                .get("cover")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let genre = item
+                .get("genre")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_array().and_then(|a| {
+                    let p: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect();
+                    if p.is_empty() { None } else { Some(p.join(", ")) }
+                })));
+            let year = item
+                .get("production_year")
+                .or_else(|| item.get("year"))
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())));
+            let rating = item
+                .get("rating")
+                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n:.1}"))));
+            let plot = item
+                .get("description")
+                .or_else(|| item.get("plot"))
+                .and_then(|v| v.as_str().map(str::to_string));
+            out.push(SeriesItem {
+                id,
+                name,
+                cover,
+                banner: None,
+                plot,
+                year,
+                rating,
+                category_id: genre.clone(),
+                genre,
+                imdb_id: None,
+                actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
+                director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
+                writer: None,
+                runtime: item.get("duration").and_then(|v| v.as_str().map(str::to_string)),
+                rated: None,
+                awards: None,
+                language: None,
+                country: None,
+                seasons: Vec::new(),
+                source_id: Some(self.source_id),
+                added: None,
+            });
+        }
+        info!(source_id = %self.source_id, series = out.len(), "Stalker series loaded");
+        Ok(out)
     }
 }
 

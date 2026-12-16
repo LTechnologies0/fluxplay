@@ -1493,7 +1493,9 @@ impl FluxPlay {
         }
         #[cfg(not(target_os = "android"))]
         {
-            boot.push(app.rebuild_bundle_from_cache_task());
+            // Read all parts at boot so every tab has data; per-tab reloads
+            // use rebuild_bundle_from_cache_task afterwards.
+            boot.push(app.load_catalog_task(crate::catalog_db::CatalogParts::all()));
         }
         // Android: CatalogBootReady opens DB then rebuilds (avoid empty-DB race).
         // Index after BundleCacheReady — empty Identity until then.
@@ -6402,7 +6404,8 @@ impl FluxPlay {
                     },
                     ck_owned,
                 );
-                return self.rebuild_bundle_from_cache_task();
+                // After a full reload, read ALL parts so no tab stays empty.
+                return self.load_catalog_task(crate::catalog_db::CatalogParts::all());
             }
             Message::SourceLoaded { source_id, result } => {
                 self.loading = true;
@@ -6455,7 +6458,8 @@ impl FluxPlay {
                         };
                         self.status = format!("{name} · {tag} — relecture SQLite…");
                         // ingest_one_blocking already marked this source_id only.
-                        return self.rebuild_bundle_from_cache_task();
+                        // Read all parts so no tab stays empty after a single-source reload.
+                        return self.load_catalog_task(crate::catalog_db::CatalogParts::all());
                     }
                     Err(e) => {
                         self.status = format!("Échec ingest: {e}");
