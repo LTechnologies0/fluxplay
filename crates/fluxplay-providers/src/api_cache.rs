@@ -1,5 +1,9 @@
 //! Disk-backed cache + shared HTTP client for Xtream `player_api` calls.
 //! Cuts 429 / "too many requests" by serving stale JSON and limiting concurrency.
+//!
+//! **Toutes les opérations disque sont asynchrones (`tokio::fs`) pour ne jamais
+//! bloquer le runtime Tokio.** Les appels sync publics du passé (`get_fresh`,
+//! `get_stale`, `put`, `clear_all`) sont devenus `async`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -8,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use fluxplay_core::Stopwatch;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::fs;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tracing::{debug, error, trace, warn};
 
@@ -112,8 +118,8 @@ fn now_secs() -> u64 {
 }
 
 /// Read cached JSON if younger than `ttl`. If expired, returns `None` (caller may still use stale).
-pub fn get_fresh(key: &str, ttl: Duration) -> Option<Value> {
-    let (value, age) = read_entry(key)?;
+pub async fn get_fresh(key: &str, ttl: Duration) -> Option<Value> {
+    let (value, age) = read_entry(key).await?;
     if age <= ttl.as_secs() {
         debug!(%key, age_secs = age, "xtream cache hit");
         Some(value)
@@ -124,8 +130,8 @@ pub fn get_fresh(key: &str, ttl: Duration) -> Option<Value> {
 }
 
 /// Stale-but-present entry (for 429 fallback).
-pub fn get_stale(key: &str) -> Option<Value> {
-    let entry = read_entry(key).map(|(v, age)| {
+pub async fn get_stale(key: &str) -> Option<Value> {
+    let entry = read_entry(key).await.map(|(v, age)| {
         debug!(%key, age_secs = age, "xtream stale cache available");
         v
     });
@@ -135,12 +141,12 @@ pub fn get_stale(key: &str) -> Option<Value> {
     entry
 }
 
-fn read_entry(key: &str) -> Option<(Value, u64)> {
+async fn read_entry(key: &str) -> Option<(Value, u64)> {
     let path = path_for(key);
     let meta = meta_path(key);
-    let stored = std::fs::read_to_string(&meta).ok()?.parse::<u64>().ok()?;
+    let stored = fs::read_to_string(&meta).await.ok()?.parse::<u64>().ok()?;
     let age = now_secs().saturating_sub(stored);
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = fs::read(&path).await.ok()?;
     let value = serde_json::from_slice(&bytes).ok()?;
     Some((value, age))
 }
@@ -148,27 +154,31 @@ fn read_entry(key: &str) -> Option<(Value, u64)> {
 /// Write via a unique temp file + rename, so a concurrent reader (or a crash
 /// mid-write) never sees a truncated entry. The `.meta` rename lands last:
 /// it is the freshness witness `read_entry` trusts.
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+async fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp{}-{seq}", std::process::id()));
-    let write = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_data()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if write.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let write = async {
+        let mut f = fs::File::create(&tmp).await?;
+        f.write_all(bytes).await?;
+        f.sync_data().await?;
+        drop(f);
+        fs::rename(&tmp, path).await
+    };
+    match write.await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp).await;
+            Err(e)
+        }
     }
-    write
 }
 
-pub fn put(key: &str, value: &Value) {
+/// Write a cache entry asynchronously. Never blocks the Tokio runtime.
+pub async fn put(key: &str, value: &Value) {
     let root = cache_root();
-    if let Err(e) = std::fs::create_dir_all(&root) {
+    if let Err(e) = fs::create_dir_all(&root).await {
         warn!(error = %e, "xtream cache mkdir failed");
         return;
     }
@@ -176,11 +186,11 @@ pub fn put(key: &str, value: &Value) {
     let meta = meta_path(key);
     match serde_json::to_vec(value) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(&path, &bytes) {
+            if let Err(e) = write_atomic(&path, &bytes).await {
                 warn!(error = %e, "xtream cache write failed");
                 return;
             }
-            if let Err(e) = write_atomic(&meta, now_secs().to_string().as_bytes()) {
+            if let Err(e) = write_atomic(&meta, now_secs().to_string().as_bytes()).await {
                 warn!(error = %e, "xtream cache meta write failed");
                 return;
             }
@@ -231,16 +241,32 @@ pub async fn wait_portal_quiet() {
     }
 }
 
-/// Drop all cached Xtream API responses (manual reload).
-pub fn clear_all() {
+/// Drop all cached Xtream API responses (manual reload). Asynchronous.
+pub async fn clear_all() {
     let _prof = Stopwatch::start("xtream_cache_clear");
     let root = cache_root();
     if root.is_dir() {
-        match std::fs::remove_dir_all(&root) {
+        match fs::remove_dir_all(&root).await {
             Ok(()) => debug!(path = %root.display(), "xtream API cache cleared"),
             Err(e) => warn!(error = %e, path = %root.display(), "xtream cache clear failed"),
         }
     } else {
         debug!("xtream API cache already empty");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn put_then_get_fresh_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        CACHE_ROOT_OVERRIDE.set(tmp.path().to_path_buf()).ok();
+        let key = "test-portal|test-user|get_live_streams|";
+        let v = serde_json::json!({"ok": true});
+        put(key, &v).await;
+        let got = get_fresh(key, Duration::from_secs(60)).await;
+        assert!(got.is_some());
     }
 }

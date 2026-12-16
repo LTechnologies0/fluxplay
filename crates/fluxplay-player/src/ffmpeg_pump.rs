@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -39,6 +39,9 @@ pub struct FfmpegPump {
     recycled: Arc<Mutex<Option<Vec<u8>>>>,
     produced: Arc<AtomicU32>,
     consumed: Arc<AtomicU32>,
+    /// Wake-up primitive: `set_target` / `stop` notifie, la boucle pump
+    /// attend dessus avec timeout au lieu de `thread::sleep` actif.
+    wake: Arc<(Mutex<()>, Condvar)>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -51,6 +54,7 @@ impl FfmpegPump {
         let recycled = Arc::new(Mutex::new(None));
         let produced = Arc::new(AtomicU32::new(0));
         let consumed = Arc::new(AtomicU32::new(0));
+        let wake = Arc::new((Mutex::new(()), Condvar::new()));
 
         let stop_t = Arc::clone(&stop);
         let want_w_t = Arc::clone(&want_w);
@@ -58,6 +62,7 @@ impl FfmpegPump {
         let latest_t = Arc::clone(&latest);
         let recycled_t = Arc::clone(&recycled);
         let produced_t = Arc::clone(&produced);
+        let wake_t = Arc::clone(&wake);
 
         let join = thread::Builder::new()
             .name("fp-ffmpeg-pump".into())
@@ -91,7 +96,11 @@ impl FfmpegPump {
                         }
                     }
                     if !ff.has_frame() {
-                        thread::sleep(Duration::from_millis(1));
+                        // Attente efficace plutôt que sleep actif : réveillé par
+                        // `set_target`/`stop`, ou par timeout (reprise du polling
+                        // `ff.has_frame()` depuis FFmpeg).
+                        let (lock, cvar) = &*wake_t;
+                        let _ = cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
                         continue;
                     }
                     /* Always take the published frame so present can clear
@@ -172,7 +181,10 @@ impl FfmpegPump {
                                 }
                             }
                         }
-                        None => thread::sleep(Duration::from_millis(1)),
+                        None => {
+                            let (lock, cvar) = &*wake_t;
+                            let _ = cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
+                        }
                     }
                 }
             })
@@ -190,6 +202,7 @@ impl FfmpegPump {
             recycled,
             produced,
             consumed,
+            wake,
             join,
         }
     }
@@ -197,6 +210,12 @@ impl FfmpegPump {
     pub fn set_target(&self, w: u32, h: u32) {
         self.want_w.store((w.clamp(2, 3840) & !1).max(2), Ordering::Relaxed);
         self.want_h.store((h.clamp(2, 2160) & !1).max(2), Ordering::Relaxed);
+        // Réveille la boucle pump pour qu'elle reprenne avec la nouvelle taille.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(mut g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
     }
 
     pub fn needs_redraw(&self) -> bool {
@@ -247,6 +266,12 @@ fn attach_slots(_ff: &LibFfmpeg, _need: (u32, u32, u32)) -> Option<GpuSet> {
 impl Drop for FfmpegPump {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(mut g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
         if let Some(join) = self.join.take() {
             // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec
             // join() : si le thread pump est bloqué sur un appel C ffmpeg,

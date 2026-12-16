@@ -4,7 +4,7 @@
 //! (~100–200 ms/frame). The pump renders into a slot; `pull_video_frame` only swaps.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -29,6 +29,9 @@ pub struct SoftPump {
     /// Generation of frame UI has already consumed (for needs_redraw).
     consumed_gen: Arc<AtomicU32>,
     produced_gen: Arc<AtomicU32>,
+    /// Wake-up primitive: `set_target` / `stop` notifie, la boucle pump
+    /// attend dessus avec timeout au lieu de `thread::sleep` actif.
+    wake: Arc<(Mutex<()>, Condvar)>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -51,6 +54,7 @@ impl SoftPump {
         let recycle = Arc::new(Mutex::new(None));
         let consumed_gen = Arc::new(AtomicU32::new(0));
         let produced_gen = Arc::new(AtomicU32::new(0));
+        let wake = Arc::new((Mutex::new(()), Condvar::new()));
 
         let stop_t = Arc::clone(&stop);
         let want_w_t = Arc::clone(&want_w);
@@ -59,6 +63,7 @@ impl SoftPump {
         let recycle_t = Arc::clone(&recycle);
         let produced_t = Arc::clone(&produced_gen);
         let mpv_t = Arc::clone(&mpv);
+        let wake_t = Arc::clone(&wake);
 
         let join = thread::Builder::new()
             .name("fp-soft-pump".into())
@@ -79,12 +84,12 @@ impl SoftPump {
                     let needs = frame_dirty.load(Ordering::Acquire);
                     // One frame in hand until the UI takes it. Overwriting the slot
                     // dropped pictures and made soft mpv surge then hitch.
-                    if pending {
-                        thread::sleep(Duration::from_millis(2));
-                        continue;
-                    }
-                    if !needs {
-                        thread::sleep(Duration::from_millis(2));
+                    if pending || !needs {
+                        // Attendre efficacement au lieu de tourner : réveillé par
+                        // `set_target`/`stop`, ou par timeout (reprise du polling
+                        // `frame_dirty` depuis mpv).
+                        let (lock, cvar) = &*wake_t;
+                        let _ = cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
                         continue;
                     }
 
@@ -119,10 +124,12 @@ impl SoftPump {
                                 });
                             }
                             // Brief yield so UI can take the frame / lock mpv props.
-                            thread::sleep(Duration::from_millis(1));
+                            thread::yield_now();
                         }
                         None => {
-                            thread::sleep(Duration::from_millis(4));
+                            // Pas de frame dispo : attente efficace plutôt que sleep actif.
+                            let (lock, cvar) = &*wake_t;
+                            let _ = cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
                         }
                     }
                 }
@@ -141,6 +148,7 @@ impl SoftPump {
             recycle,
             consumed_gen,
             produced_gen,
+            wake,
             join,
         }
     }
@@ -168,6 +176,12 @@ impl SoftPump {
         }
         self.want_w.store(nw, Ordering::Relaxed);
         self.want_h.store(nh, Ordering::Relaxed);
+        // Réveille la boucle pump pour qu'elle reprenne avec la nouvelle taille.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
     }
 
     pub fn needs_redraw(&self) -> bool {
@@ -199,6 +213,12 @@ impl SoftPump {
 
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Release);
+        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
         // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec h.join() :
         // si le thread pump est bloqué sur mpv_t.lock() détenu par l'UI, on a
         // un deadlock mortel. On détache le thread ; il sortira de sa boucle
@@ -214,6 +234,12 @@ impl SoftPump {
 impl Drop for SoftPump {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
         if let Some(h) = self.join.take() {
             std::mem::forget(h);
         }

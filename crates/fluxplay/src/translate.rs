@@ -7,9 +7,11 @@
 //! Only called for detail pages the viewer opens; results are cached in SQLite
 //! (`translations` table) so a synopsis is fetched once per language.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use tokio::sync::Mutex;
 
 use tracing::{debug, warn};
 
@@ -17,19 +19,28 @@ const GOOGLE_CHUNK: usize = 1500;
 const MYMEMORY_CHUNK: usize = 450;
 
 fn http() -> reqwest::Client {
-    fluxplay_providers::app_http(
-        &format!(
-            "Mozilla/5.0 (X11; Linux x86_64) FluxPlay/{}",
-            env!("CARGO_PKG_VERSION")
-        ),
-        12,
-    )
-        .unwrap_or_else(|_| {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(12))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new())
-        })
+    static CLIENTS: OnceLock<Mutex<HashMap<String, reqwest::Client>>> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let ua = format!(
+        "Mozilla/5.0 (X11; Linux x86_64) FluxPlay/{}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let key = format!("{ua}\u{0}12");
+    if let Ok(cache) = clients.try_lock() {
+        if let Some(c) = cache.get(&key) {
+            return c.clone();
+        }
+    }
+    let client = fluxplay_providers::app_http(&ua, 12, false).unwrap_or_else(|_| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+    if let Ok(mut cache) = clients.try_lock() {
+        cache.insert(key, client.clone());
+    }
+    client
 }
 
 struct Gate {
@@ -39,7 +50,7 @@ struct Gate {
 }
 
 impl Gate {
-    const fn new(min_interval: Duration) -> Self {
+    fn new(min_interval: Duration) -> Self {
         Self {
             min_interval,
             last: Mutex::new(None),
@@ -48,19 +59,23 @@ impl Gate {
     }
 
     fn blocked(&self) -> bool {
-        matches!(self.cooldown_until.lock().ok().and_then(|g| *g), Some(t) if Instant::now() < t)
+        self.cooldown_until
+            .try_lock()
+            .ok()
+            .and_then(|g| *g)
+            .map_or(false, |t| Instant::now() < t)
     }
 
     fn trip(&self, secs: u64, who: &str) {
-        if let Ok(mut g) = self.cooldown_until.lock() {
+        if let Ok(mut g) = self.cooldown_until.try_lock() {
             *g = Some(Instant::now() + Duration::from_secs(secs));
         }
         warn!(api = who, secs, "translation rate limited — cooling down");
     }
 
     async fn wait_turn(&self) {
-        let wait = match self.last.lock() {
-            Ok(mut last) => {
+        let wait = match self.last.lock().await {
+            mut last => {
                 let now = Instant::now();
                 let wait = last
                     .map(|t| self.min_interval.saturating_sub(now.saturating_duration_since(t)))
@@ -68,7 +83,6 @@ impl Gate {
                 *last = Some(now + wait);
                 wait
             }
-            Err(_) => Duration::ZERO,
         };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;

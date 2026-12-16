@@ -2043,8 +2043,8 @@ impl FluxPlay {
         } else {
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::NoticeTick)
         };
-        let wake = iced::time::every(std::time::Duration::from_secs(2)).map(|_| Message::WakeProbe);
-        let party = iced::time::every(std::time::Duration::from_millis(200))
+        let wake = iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::WakeProbe);
+        let party = iced::time::every(std::time::Duration::from_secs(1))
             .map(|_| Message::PartyPoll);
         Subscription::batch([
             closes, close_req, opens, moves, tick, chrome_tick, coast_tick, keys, pointer, saf,
@@ -2604,13 +2604,14 @@ impl FluxPlay {
         });
     }
 
-    fn reload_all_task(&self) -> Task<Message> {
-        // Only sources with auto_refresh are reloaded automatically by the
-        // timers (CatalogFreshnessCheck / catalog_refresh_if_due). Manual
-        // ReloadSource bypasses this filter.
+    /// Recharge les sources pour actualiser le catalogue.
+    /// Si `only` est `Some`, ne recharge que ces sources (filtrées sur `auto_refresh`),
+    /// sinon recharge toutes les sources activées avec `auto_refresh`.
+    fn reload_sources_task(&self, only: Option<&[Uuid]>) -> Task<Message> {
         let sources: Vec<MediaSource> = self.sources
             .iter()
             .filter(|s| s.enabled && s.auto_refresh)
+            .filter(|s| only.map_or(true, |ids| ids.contains(&s.id)))
             .cloned()
             .collect();
         if sources.is_empty() {
@@ -2634,6 +2635,11 @@ impl FluxPlay {
                 Message::SourcesBatchLoaded(results)
             },
         )
+    }
+
+    /// Recharge toutes les sources activées avec `auto_refresh` (rechargement manuel).
+    fn reload_all_task(&self) -> Task<Message> {
+        self.reload_sources_task(None)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -3092,17 +3098,14 @@ impl FluxPlay {
                     let q = remote_query(&link, op);
                     return Task::perform(
                         async move {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            std::thread::spawn(move || {
-                                let r = crate::party::http_get(&link, &q);
-                                let _ = tx.send(r);
-                            });
-                            loop {
-                                if let Ok(r) = rx.try_recv() {
-                                    return r;
-                                }
-                                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                            }
+                            // `spawn_blocking` exécute l'appel HTTP bloquant sur le pool
+                            // dédié et renvoie un `JoinHandle` awaitable — pas de canal MPSC,
+                            // pas de thread dédié, pas de busy-wait polling.
+                            crate::async_jobs::run_blocking(move || {
+                                crate::party::http_get(&link, &q)
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("spawn_blocking: {e}")))
                         },
                         Message::PartyHttp,
                     );
@@ -4360,9 +4363,8 @@ impl FluxPlay {
                 self.store_watch_progress(true);
                 // Nettoie le cache disque de la source en cours de lecture
                 // (sauf si l'utilisateur a explicitement téléchargé).
-                if let Some(ch) = &self.session.channel {
-                    crate::video_cache::release(&ch.stream_url);
-                }
+                // Asynchrone : ne bloque pas le thread UI sur l'I/O disque.
+                let cache_url = self.session.channel.as_ref().map(|ch| ch.stream_url.clone());
                 self.session.stop();
                 self.invalidate_soft_stage(true);
                 #[cfg(target_os = "android")]
@@ -4377,7 +4379,10 @@ impl FluxPlay {
                 self.player_close_gen = self.player_close_gen.wrapping_add(1);
                 let gen = self.player_close_gen;
                 return Task::perform(
-                    async {
+                    async move {
+                        if let Some(url) = cache_url {
+                            crate::video_cache::release(&url).await;
+                        }
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                     },
                     move |_| Message::ClosePlayerWindowDeferred(gen),
@@ -10896,22 +10901,32 @@ impl FluxPlay {
 
     /// True when an enabled source has never fully synced, or that sync is older than `secs`.
     fn catalog_sync_stale(&self, secs: u64) -> bool {
+        !self.stale_source_ids(secs).is_empty()
+    }
+
+    /// IDs des sources activées dont la dernière sync complète est absente ou plus vieille que `secs`.
+    fn stale_source_ids(&self, secs: u64) -> Vec<Uuid> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let Some(db) = &self.catalog_db else {
-            return true;
+            return self.sources.iter().filter(|s| s.enabled).map(|s| s.id).collect();
         };
-        self.sources.iter().filter(|s| s.enabled).any(|s| {
-            match db.last_full_sync_secs(s.id) {
-                None => true,
-                Some(ts) => now.saturating_sub(ts) >= secs,
-            }
-        })
+        self.sources
+            .iter()
+            .filter(|s| s.enabled)
+            .filter_map(|s| match db.last_full_sync_secs(s.id) {
+                None => Some(s.id),
+                Some(ts) if now.saturating_sub(ts) >= secs => Some(s.id),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Films and series lists: pull the portal when the last sync is older than 10 minutes.
+    /// Recharge seulement les sources dont le catalogue est réellement périmé,
+    /// au lieu de toutes les sources activées à chaque tick.
     fn catalog_refresh_if_due(&mut self) -> Option<Task<Message>> {
         if self.loading {
             return None;
@@ -10926,16 +10941,17 @@ impl FluxPlay {
         if playing || !fluxplay_providers::api_cache::portal_quiet_remaining().is_zero() {
             return None;
         }
-        // Only the sources actually enabled. A leftover profile folder must not
-        // keep the portal downloading forever (one connection, so playback dies).
-        if !self.catalog_sync_stale(10 * 60) {
+        let stale = self.stale_source_ids(10 * 60);
+        if stale.is_empty() {
             return None;
         }
+        // Only the sources actually enabled. A leftover profile folder must not
+        // keep the portal downloading forever (one connection, so playback dies).
         self.loading = true;
         self.catalog_sync_not_before =
             std::time::Instant::now() + std::time::Duration::from_secs(180);
         self.status = "Actualisation des nouveautés…".into();
-        Some(self.reload_all_task())
+        Some(self.reload_sources_task(Some(&stale)))
     }
 
     fn nudge_frozen_playback(&mut self) {
@@ -15862,7 +15878,7 @@ fn bind_android_surface_for_play(
             crate::android_bridge::stabilize_android_session();
             let mut last_wh = (0u32, 0u32);
             let mut stable = 0u32;
-            for _ in 0..150 {
+            for _ in 0..60 {
                 if crate::android_bridge::is_video_surface_ready() {
                     if let Some(wh) = crate::android_bridge::video_surface_size() {
                         if wh == last_wh && wh.0 >= 64 && wh.1 >= 64 {

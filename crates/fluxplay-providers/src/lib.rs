@@ -220,7 +220,11 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
 /// Clear on-disk Xtream API cache (call on manual full reload).
 pub fn clear_xtream_cache() {
     info!("clear_xtream_cache");
-    api_cache::clear_all();
+    // `clear_all` est async (tokio::fs) : on l'exécute sur le blocant de Tokio
+    // depuis ce contexte sync sans bloquer le runtime.
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(api_cache::clear_all())
+    });
 }
 
 /// Load a [`MediaSource`] into a unified [`PlaylistBundle`]. With mirrors,

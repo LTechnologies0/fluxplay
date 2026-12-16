@@ -114,6 +114,7 @@ pub fn shared_http() -> Result<reqwest::Client> {
         Duration::from_secs(120),
         Duration::from_secs(20),
         true,
+        true,
         &net,
     )?;
     debug!("shared portal HTTP client initialized");
@@ -123,9 +124,12 @@ pub fn shared_http() -> Result<reqwest::Client> {
 
 /// Generic app HTTP (images / metadata) — same DNS prefs, shorter timeouts.
 /// One cached client per User-Agent (some CDNs gate art/metadata on the UA).
-pub fn app_http(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Client> {
+/// `no_gzip` désactive le codage gzip : requis par les clients de plage
+/// (téléchargement resumable, cache vidéo head-first) car on ne peut pas
+/// faire de requête `Range` sur un corps déjà compressé.
+pub fn app_http(user_agent: &str, timeout_secs: u64, no_gzip: bool) -> Result<reqwest::Client> {
     let timeout = timeout_secs.max(14);
-    let key = format!("{user_agent}\u{0}{timeout}");
+    let key = format!("{user_agent}\u{0}{timeout}\u{0}{no_gzip}");
     let mut cache = generic_lock()
         .lock()
         .map_err(|_| ProviderError::Message("http client lock poisoned".into()))?;
@@ -138,18 +142,20 @@ pub fn app_http(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Client> 
         Duration::from_secs(timeout),
         Duration::from_secs(8),
         true,
+        !no_gzip,
         &net,
     )?;
-    debug!(ua = %user_agent, timeout_secs = timeout, "app HTTP client initialized");
+    debug!(ua = %user_agent, timeout_secs = timeout, no_gzip, "app HTTP client initialized");
     cache.insert(key, client.clone());
     Ok(client)
 }
 
-fn build_client(
+pub fn build_client(
     user_agent: &str,
     timeout: Duration,
     connect_timeout: Duration,
     no_proxy: bool,
+    gzip: bool,
     net: &NetworkSettings,
 ) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
@@ -159,8 +165,16 @@ fn build_client(
         .redirect(reqwest::redirect::Policy::limited(8))
         // A redirect must not forward `?username=&password=` to the next host as Referer.
         .referer(false)
-        .gzip(true)
         .pool_max_idle_per_host(4);
+
+    if gzip {
+        b = b.gzip(true);
+    } else {
+        // Les requêtes Range (téléchargement resumable, cache vidéo head-first)
+        // ne supportent pas un corps déjà compressé : désactivez explicitement
+        // le gzip (reqwest l'active par défaut en 0.12).
+        b = b.gzip(false);
+    }
 
     let socks = required_proxy();
 

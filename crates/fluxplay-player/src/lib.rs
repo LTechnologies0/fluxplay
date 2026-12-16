@@ -24,6 +24,7 @@ use fluxplay_core::protocol::{DeliveryKind, StreamScheme, StreamUrl};
 use fluxplay_core::Channel;
 use fluxplay_core::Stopwatch;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use thiserror::Error;
 use tracing::{debug, info, trace, warn};
 
@@ -362,9 +363,15 @@ pub async fn probe_hls_manifest(url: &str) -> Result<HlsProbe> {
         );
         return Err(PlayerError::Message("not an HLS URL".into()));
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()?;
+    // Client partagé (OnceLock) : évite de reconstruire le pool de connexions,
+    // le résolveur DNS et l'état TLS à chaque probe HLS.
+    static HLS_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = HLS_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("hls probe client")
+    });
     let text = client.get(url).send().await?.error_for_status()?.text().await?;
     let is_master = text.contains("#EXT-X-STREAM-INF");
     let variants = text

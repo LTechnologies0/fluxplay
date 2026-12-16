@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use tokio::fs;
+
 use iced::widget::image::Handle;
 use image::GenericImageView;
 use sha2::{Digest, Sha256};
@@ -318,16 +320,28 @@ fn browser_image_http() -> reqwest::Client {
 }
 
 fn shared_http() -> reqwest::Client {
-    fluxplay_providers::app_http("IPTVSmartersPlayer", 15).unwrap_or_else(|e| {
+    fluxplay_providers::app_http("IPTVSmartersPlayer", 15, false).unwrap_or_else(|e| {
         error!(error = %e, "image http client build failed — emergency default");
-        // Keep the ambient proxy policy (env / WG SOCKS): an emergency
-        // fallback must never silently bypass the configured network path.
-        reqwest::Client::builder()
-            .user_agent("IPTVSmartersPlayer")
-            .timeout(std::time::Duration::from_secs(15))
-            .connect_timeout(std::time::Duration::from_secs(6))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
+        // Never silently bypass the configured network path: rebuild via the
+        // same `build_client` so SOCKS/WireGuard and custom DNS still apply.
+        let net = fluxplay_providers::http_client::current_network_settings();
+        fluxplay_providers::http_client::build_client(
+            "IPTVSmartersPlayer",
+            Duration::from_secs(15),
+            Duration::from_secs(6),
+            true,  // no_proxy — portals/CDNs reject Tor exit IPs
+            true,  // gzip — images are not Range requests
+            &net,
+        )
+        .unwrap_or_else(|_| {
+            reqwest::Client::builder()
+                .user_agent("IPTVSmartersPlayer")
+                .timeout(Duration::from_secs(15))
+                .connect_timeout(Duration::from_secs(6))
+                .no_proxy()
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
     })
 }
 
@@ -404,7 +418,12 @@ fn normalized_cached(url: &str) -> String {
         }
         let out = normalize_image_url(url);
         if g.len() >= NORMALIZE_CACHE_CAP {
-            g.clear();
+            // Ne perd pas tout le cache : évince une entrée (FIFO approximatif)
+            // au lieu de vider wholesale, qui forçait une re-normalisation de
+            // chaque URL au prochain cycle.
+            if let Some(first) = g.keys().next().cloned() {
+                g.remove(&first);
+            }
         }
         g.insert(url.to_string(), out.clone());
         out
@@ -487,7 +506,7 @@ pub async fn fetch_image_bytes(
         return Err((url, "invalid image url".into()));
     }
     if let Some(path) = disk_path_for(&url, source_id) {
-        if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(bytes) = fs::read(&path).await {
             if bytes.len() >= 64 && !looks_like_html(&bytes) && bytes.len() <= MAX_IMAGE_BYTES {
                 trace!(url = %fluxplay_providers::redact_urls(&url), "fetch_image_bytes disk race hit");
                 return Ok((url, source_id, bytes));
@@ -497,13 +516,13 @@ pub async fn fetch_image_bytes(
     // Legacy global cache fallback
     if source_id.is_some() {
         if let Some(path) = disk_path_for(&url, None) {
-            if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(bytes) = fs::read(&path).await {
                 if bytes.len() >= 64 && !looks_like_html(&bytes) && bytes.len() <= MAX_IMAGE_BYTES {
                     if let Some(dest) = disk_path_for(&url, source_id) {
                         if let Some(parent) = dest.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                            let _ = fs::create_dir_all(parent).await;
                         }
-                        let _ = std::fs::copy(&path, &dest);
+                        let _ = fs::copy(&path, &dest).await;
                     }
                     return Ok((url, source_id, bytes));
                 }
@@ -608,9 +627,9 @@ pub async fn fetch_image_bytes(
         }
         if let Some(path) = disk_path_for(&url, source_id) {
             if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                let _ = fs::create_dir_all(parent).await;
             }
-            let _ = std::fs::write(&path, &bytes);
+            let _ = fs::write(&path, &bytes).await;
         }
         trace!(url = %fluxplay_providers::redact_urls(&url), bytes = bytes.len(), "image fetched");
         return Ok((url, source_id, bytes));

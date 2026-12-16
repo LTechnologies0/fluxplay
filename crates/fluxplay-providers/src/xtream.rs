@@ -147,7 +147,7 @@ impl XtreamClient {
         let account = format!("{}\0{}", self.username, self.password);
         let key = crate::api_cache::key(self.portal.as_str(), &account, action_label, extras);
         let ttl = crate::api_cache::ttl_for_action(action);
-        if let Some(cached) = crate::api_cache::get_fresh(&key, ttl) {
+        if let Some(cached) = crate::api_cache::get_fresh(&key, ttl).await {
             tracing::info!(
                 target: "fluxplay::net",
                 action = %action_label,
@@ -233,7 +233,7 @@ impl XtreamClient {
         // hit restarts the ban and the fiche stays empty.
         let user_waiting = priority || action == Some("get_series_info");
         if !user_waiting && !crate::api_cache::portal_quiet_remaining().is_zero() {
-            if let Some(stale) = crate::api_cache::get_stale(&key) {
+            if let Some(stale) = crate::api_cache::get_stale(&key).await {
                 warn!(%action_label, "portal quiet — stale cache");
                 return Ok(stale);
             }
@@ -255,7 +255,7 @@ impl XtreamClient {
             match crate::api_cache::with_portal_limit(&fetch).await {
                 Ok(value) => {
                     if action.is_some() {
-                        crate::api_cache::put(&key, &value);
+                        crate::api_cache::put(&key, &value).await;
                     } else if check_auth(&value).is_ok() {
                         // The auth answer echoes the password; the disk cache does not need it.
                         let mut stored = value.clone();
@@ -263,7 +263,7 @@ impl XtreamClient {
                         {
                             ui.remove("password");
                         }
-                        crate::api_cache::put(&key, &stored);
+                        crate::api_cache::put(&key, &stored).await;
                     }
                     trace!(%action_label, "xtream get_json OK");
                     return Ok(value);
@@ -273,7 +273,7 @@ impl XtreamClient {
                     if rate_limited {
                         crate::api_cache::note_portal_backoff();
                     }
-                    if let Some(stale) = crate::api_cache::get_stale(&key) {
+                    if let Some(stale) = crate::api_cache::get_stale(&key).await {
                         warn!(error = %e, %action_label, "serving stale xtream cache");
                         return Ok(stale);
                     }
@@ -1256,13 +1256,14 @@ impl XtreamClient {
     }
 
     /// Series list already on disk (`plot`, `cast`, `director`). No portal call.
+    /// Appelé depuis `run_blocking` (pool blocant Tokio) : `Handle::block_on`
+    /// pour l'appel disque désormais async de `get_fresh`.
     pub fn cached_series_list(&self) -> Option<Vec<SeriesItem>> {
         let account = format!("{}\0{}", self.username, self.password);
         let key = crate::api_cache::key(self.portal.as_str(), &account, "get_series", &[]);
-        let value = crate::api_cache::get_fresh(
-            &key,
-            crate::api_cache::ttl_for_action(Some("get_series")),
-        )?;
+        let ttl = crate::api_cache::ttl_for_action(Some("get_series"));
+        let value = tokio::runtime::Handle::current()
+            .block_on(crate::api_cache::get_fresh(&key, ttl))?;
         let Value::Array(arr) = value else {
             return None;
         };

@@ -34,6 +34,9 @@ quick-xml = { version = "0.37", features = ["serialize"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 base64 = "0.22"
+flate2 = "1"
+tokio-wireguard = "0.1"
+ipnet = "2"
 sha2 = "0.10"
 hex = "0.4"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp", "web-colors", "tokio", "image", "svg", "advanced"] }
@@ -43,6 +46,7 @@ open = "5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 zip = "2"
+tempfile = "3"
 
 [patch.crates-io]
 iced = { path = "vendor/iced" }

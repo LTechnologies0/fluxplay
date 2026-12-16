@@ -995,7 +995,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         // This runs on every new frame. A blocking mpv lock here waits behind
         // the render thread and freezes the picture for as long as that wait.
         // `display-fps-override` is a libmpv *option* (frozen after
-        // mpv_initialize) — it is set pre-init in start_libmpv (backend.rs:2703).
+        // mpv_initialize) — it is set pre-init in start_libmpv (backend.rs:2329).
         // Do not touch it post-init via set_property (libmpv rejects runtime
         // option changes; silent ignore would hide the real Hz).
         self.present_hz = hz;
@@ -1484,20 +1484,8 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         if let Some(mut child) = self.child.take() {
             debug!("NativePlayer::stop kill child");
             let _ = child.kill();
-            // Attendre jusqu'à 5 s que l'enfant se termine, sans bloquer indéfiniment.
-            // Si l'enfant ne répond pas à kill() (zombie, état défectueux), on
-            // abandonne : le système récupérera le processus orphelin.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while std::time::Instant::now() < deadline {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) => {
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                    Err(_) => break,
-                }
-            }
-            // Si l'enfant tourne encore, on le laisse orphelin (le système le récupère).
+            // On orphelin l'enfant : le système le récupère. Ne pas attendre sur
+            // le thread UI d'iced (gèle jusqu'à 5 s).
         }
         if had.is_some() {
             info!(?had, "NativePlayer::stop");
@@ -3211,7 +3199,8 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
 
         let mut child = try_spawn(false)?;
         // Detect instant death from unsupported flags → retry minimal args.
-        std::thread::sleep(std::time::Duration::from_millis(350));
+        // No thread::sleep here: we are on the iced UI thread (see backend.rs:1410).
+        // ffplay death is caught later by is_running() / playback_times().
         if let Ok(Some(status)) = child.try_wait() {
             warn!(%status, %endpoint, "ffplay exited with full args — retrying compatible mode");
             let hint = std::fs::read_to_string(&log).unwrap_or_default();
@@ -3219,7 +3208,6 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 warn!(ffplay_log = %hint.chars().take(800).collect::<String>(), "ffplay stderr");
             }
             child = try_spawn(true)?;
-            std::thread::sleep(std::time::Duration::from_millis(400));
             if let Ok(Some(status)) = child.try_wait() {
                 let hint = std::fs::read_to_string(&log).unwrap_or_default();
                 error!(%status, %endpoint, "ffplay failed in compatible mode");

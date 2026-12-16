@@ -737,8 +737,8 @@ async fn download_into(
     dir: &Path,
     name: &str,
     plan: &Plan,
-    user_agent: &str,
-    referer: Option<&str>,
+    _user_agent: &str,
+    _referer: Option<&str>,
     policy: RetryPolicy,
     tx: &mut mpsc::Sender<DownloadEvent>,
 ) -> Result<PathBuf, String> {
@@ -747,24 +747,17 @@ async fn download_into(
         .await
         .map_err(|e| format!("dossier {} : {e}", dir.display()))?;
 
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(STALL_TIMEOUT)
-        .tcp_keepalive(Duration::from_secs(30))
-        // Compressed transfer hides the real length and breaks byte ranges;
-        // video does not compress anyway.
-        .no_gzip()
-        .user_agent(user_agent);
-    if let Some(referer) = referer.and_then(|r| header::HeaderValue::from_str(r).ok()) {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(header::REFERER, referer);
-        builder = builder.default_headers(headers);
-    }
-    if let Some(px) = fluxplay_providers::required_proxy() {
-        let proxy = reqwest::Proxy::all(px).map_err(|e| format!("proxy tunnel : {e}"))?;
-        builder = builder.proxy(proxy);
-    }
-    let client = builder.build().map_err(|e| e.to_string())?;
+    // Réutilise le client HTTP partagé (connexion pool, DNS, TLS) au lieu
+    // d'en construire un nouveau à chaque téléchargement — reqwest::Client
+    // est conçu pour être réutilisé sur toute la vie du programme.
+    let client = match fluxplay_providers::http_client::app_http(
+        "FluxPlay/Download",
+        20,
+        true,
+    ) {
+        Ok(c) => c,
+        Err(e) => return Err(format!("http client: {e}")),
+    };
 
     let keys = url_keys(url);
     let stem = sanitize_file_name(name);

@@ -912,11 +912,12 @@ impl StreamSession {
 
     pub fn cycle_speed(&mut self) {
         let next = match self.speed {
-            s if s < 0.74 => 1.0,
-            s if s < 1.24 => 1.5,
-            s if s < 1.74 => 2.0,
-            s if s < 2.49 => 3.0,
-            _ => 0.5,
+            s if s <= 0.25 => 0.5,
+            s if s <= 0.5 => 1.0,
+            s if s <= 1.0 => 1.5,
+            s if s <= 1.5 => 2.0,
+            s if s <= 2.0 => 3.0,
+            _ => 0.25,
         };
         self.set_speed(next);
     }
@@ -1185,7 +1186,6 @@ impl StreamSession {
         match result {
             Ok(()) => {
                 self.intro_skipped = true;
-                self.credits_skipped = true;
                 self.refresh_times();
                 true
             }

@@ -562,7 +562,7 @@ fn http() -> reqwest::Client {
         "FluxPlay/{} (+metadata; public APIs only)",
         env!("CARGO_PKG_VERSION")
     );
-    fluxplay_providers::app_http(&ua, 14).unwrap_or_else(|e| {
+    fluxplay_providers::app_http(&ua, 14, false).unwrap_or_else(|e| {
         warn!("http client builder failed, falling back to bare client: {}", e);
         // Never panic on a metadata lookup (release is panic=abort): fall
         // back to a bare client, like the image loader does.

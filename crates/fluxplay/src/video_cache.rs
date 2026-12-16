@@ -21,10 +21,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::fs;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tracing;
 
 use crate::downloads;
+use fluxplay_providers::http_client;
 use fluxplay_core::models::MediaSource;
 
 /// Taille max du cache vidéo temporaire (défaut 10 Go). Au-delà, purge LRU.
@@ -144,37 +146,42 @@ impl VideoCache {
         self.file_url(url).is_some()
     }
 
-    /// Taille totale actuelle du cache (octets).
-    pub fn total_size(&self) -> u64 {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+    /// Taille totale actuelle du cache (octets). Asynchrone : évite le scan
+    /// synchrone du répertoire sur le thread appelant.
+    pub async fn total_size(&self) -> u64 {
+        let Ok(mut entries) = fs::read_dir(&self.dir).await else {
             return 0;
         };
-        entries
-            .flatten()
-            .filter_map(|e| e.metadata().ok())
-            .map(|m| m.len())
-            .sum()
+        let mut total: u64 = 0;
+        while let Ok(Some(e)) = entries.next_entry().await {
+            if let Ok(meta) = e.metadata().await {
+                total += meta.len();
+            }
+        }
+        total
     }
 
     /// Nettoie le cache : supprime les fichiers les plus anciens si on dépasse
     /// MAX_CACHE_BYTES, et purge les chunks lus derrière la tête de lecture.
-    /// À appeler périodiquement et à la fin de chaque lecture.
-    pub fn cleanup(&self) {
-        let _ = self.purge_lru();
+    /// **Asynchrone** — à appeler depuis un contexte Tokio, jamais sur le
+    /// thread UI. Ne doit PAS être appelé à chaque fin de lecture (le scan de
+    /// tout le répertoire est coûteux sur disque).
+    pub async fn cleanup(&self) {
+        let _ = self.purge_lru().await;
     }
 
     /// Supprime les fichiers les plus anciens (par date de modification) tant
-    /// que la taille dépasse MAX_CACHE_BYtES. Ne touche pas aux fichiers
+    /// que la taille dépasse MAX_CACHE_BYTES. Ne touche pas aux fichiers
     /// actuellement ouverts par le player (heuristique : .data est considéré
     /// comme "en cours" s'il a été modifié il y a moins de 5 min).
-    fn purge_lru(&self) -> u64 {
+    async fn purge_lru(&self) -> u64 {
         let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+        let Ok(mut entries) = fs::read_dir(&self.dir).await else {
             return 0;
         };
-        for e in entries.flatten() {
+        while let Ok(Some(e)) = entries.next_entry().await {
             let path = e.path();
-            if let Ok(meta) = e.metadata() {
+            if let Ok(meta) = e.metadata().await {
                 if let Ok(mtime) = meta.modified() {
                     files.push((path, meta.len(), mtime));
                 }
@@ -195,8 +202,8 @@ impl VideoCache {
             if age < Duration::from_secs(300) {
                 continue;
             }
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_file(path.with_extension("part"));
+            let _ = fs::remove_file(&path).await;
+            let _ = fs::remove_file(path.with_extension("part")).await;
             total -= len;
             freed += len;
         }
@@ -207,12 +214,15 @@ impl VideoCache {
     }
 
     /// Supprime complètement le cache d'une URL (fin de lecture, annulation).
-    pub fn remove(&self, url: &str) {
+    /// Asynchrone : évite le blocage du thread appelant sur l'I/O disque.
+    /// Le purge LRU global est appelé séparément (async, via `cleanup`) pour
+    /// éviter un scan disque synchrone à chaque arrêt de lecture.
+    pub async fn remove(&self, url: &str) {
         let key = Self::key(url);
         let data = self.data_path(&key);
         let part = self.part_path(&key);
-        let _ = std::fs::remove_file(&data);
-        let _ = std::fs::remove_file(&part);
+        let _ = tokio::fs::remove_file(&data).await;
+        let _ = tokio::fs::remove_file(&part).await;
         self.entries.lock().unwrap().remove(&key);
         tracing::debug!(%key, "video cache entry removed");
     }
@@ -248,28 +258,29 @@ pub enum CacheEvent {
 pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::Task<CacheEvent> {
     let key = downloads::url_key(&url);
     let dir = crate::storage::data_dir().join("video-cache");
-    let _ = std::fs::create_dir_all(&dir);
     let data_path = dir.join(format!("{key}.data"));
     let part_path = dir.join(format!("{key}.part"));
 
-    // Si déjà complet, on ne relance pas.
-    if data_path.is_file() {
-        if let Some(file_url) = downloads::local_play_url(&data_path) {
-            return iced::Task::done(CacheEvent::Ready {
-                url,
-                file_url,
-            });
-        }
-    }
-
     iced::Task::perform(
         async move {
-            // Télécharge d'abord le head (premiers octets) pour démarrer vite,
-            // puis le reste en arrière-plan.
-            let client = match reqwest::Client::builder()
-                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-                .build()
-            {
+            // Répertoire de cache (async, ne bloque pas le runtime).
+            let _ = fs::create_dir_all(&dir).await;
+
+            // Si déjà complet, on ne relance pas.
+            if fs::try_exists(&data_path).await.unwrap_or(false) {
+                if let Some(file_url) = downloads::local_play_url(&data_path) {
+                    return CacheEvent::Ready {
+                        url,
+                        file_url,
+                    };
+                }
+            }
+
+            // Réutilise le client HTTP partagé (connexion pool, DNS, TLS) au lieu
+            // d'en construire un nouveau à chaque téléchargement — reqwest::Client
+            // est coûteux à construire et destiné à être réutilisé pour la durée
+            // de vie du programme.
+            let client = match http_client::app_http("FluxPlay/VideoCache", REQUEST_TIMEOUT_SECS as u64, true) {
                 Ok(c) => c,
                 Err(e) => {
                     return CacheEvent::Failed {
@@ -336,9 +347,13 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
             // Renomme .part en .data quand complet.
             if let Some(t) = total {
                 if done >= t {
-                    let _ = std::fs::rename(&part_path, &data_path);
+                    let _ = fs::rename(&part_path, &data_path).await;
                 }
             }
+
+            // Purge LRU asynchrone après le téléchargement : évite que le
+            // disque ne se remplisse sans bloquer le thread UI.
+            let _ = global().cleanup().await;
 
             CacheEvent::Ready {
                 url,
@@ -359,11 +374,10 @@ async fn download_range(
     end: u64,
     total: Option<u64>,
 ) -> u64 {
+    // `Content-Range` est un header de réponse HTTP (RFC 7233 §4.2), jamais de requête.
+    // L'envoyer sur une requête `Range` est invalide et peut faire rejeter la requête par le serveur.
     let mut req = client.get(url).header("Range", format!("bytes={start}-{end}"));
-    if let Some(t) = total {
-        req = req.header("Content-Range", format!("bytes {start}-{end}/*{t}"));
-    }
-    let mut resp = match req.send().await {
+    let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(error = %e, start, end, "cache range request failed");
@@ -426,9 +440,12 @@ pub fn ensure_cached(url: &str, source: Option<MediaSource>) -> iced::Task<Cache
 
 /// Nettoie le cache d'une URL après la fin de la lecture.
 /// À appeler dans `StreamSession::stop()`.
-pub fn release(url: &str) {
-    global().remove(url);
-    global().cleanup();
+/// Asynchrone : évite le blocage du thread appelant sur l'I/O disque.
+/// Le purge LRU global est appelé séparément (async, via `cleanup`) depuis le
+/// contexte de téléchargement pour éviter un scan disque synchrone à chaque
+/// arrêt de lecture.
+pub async fn release(url: &str) {
+    global().remove(url).await;
 }
 
 #[cfg(test)]
