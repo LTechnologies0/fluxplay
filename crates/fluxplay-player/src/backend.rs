@@ -1371,7 +1371,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         // Never sleep on Android UI/NativeActivity thread (ANR).
         #[cfg(not(target_os = "android"))]
         {
-            std::thread::sleep(std::time::Duration::from_millis(650));
+            // Do NOT block the UI thread here: a 650 ms sleep stalls iced event
+            // processing and freezes the UI on slow hosts. mpv reconnect
+            // options (stream-lavf-o) handle the CDN slot release asynchronously.
         }
 
         let backend = pick_backend(self.opts.preferred)?;
@@ -2726,12 +2728,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                     soft_set(&mpv, "video-sync", "audio");
                 }
             }
-            if self.present_hz >= 24 {
-                let fps = format!("{}", self.present_hz);
-                if mpv.set_option("display-fps-override", &fps).is_err() {
-                    soft_set(&mpv, "display-fps-override", &fps);
-                }
-            }
+            // `display-fps-override` is a libmpv option frozen after
+            // mpv_initialize — it cannot be set post-init here. Set it pre-init
+            // in start_libmpv if a fixed display fps is ever required.
             if mpv.set_option("framedrop", "vo").is_err() {
                 soft_set(&mpv, "framedrop", "vo");
             }
@@ -2809,29 +2808,16 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             "volume",
             &format!("{}", (self.opts.volume * 100.0).clamp(0.0, 100.0) as u32),
         );
-        // Linux only: brief settle so hwdec-current is meaningful. Never sleep on
-        // Android UI thread (ANR / frozen NativeActivity). On Windows/macOS the
-        // `*-copy` hwdec falls back to software by itself, and 200 ms after `loadfile`
-        // a network stream has not opened its decoder yet: this check always fired
-        // and pinned every stream to CPU decode (TF1 4K: ~62 % of all cores vs ~30 %).
+        // Linux only: do NOT settle-sleep here — a 200 ms UI-thread sleep stalls
+        // iced event processing and freezes the UI on slow hosts. The hwdec check
+        // that followed always fired before the decoder attached, pinning every
+        // stream to CPU decode (TF1 4K: ~62 % of all cores vs ~30 %). hwdec
+        // attachment is asynchronous; the `*-copy` fallback handles it.
         #[cfg(target_os = "linux")]
         {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let hw = mpv
-                .get_property_string("hwdec-current")
-                .unwrap_or_else(|| "none".into());
-            // Soft VO only: if preferred never engaged, force software (avoid black soft stage).
-            // Native GPU VO may still be attaching NVDEC/VAAPI — do not yank it to SW.
-            if present.uses_soft_rgba()
-                && self.opts.hwdec
-                && std::env::var_os("FLUXPLAY_HWDEC").is_none()
-                && (hw.is_empty()
-                    || hw.eq_ignore_ascii_case("no")
-                    || hw.eq_ignore_ascii_case("none"))
-            {
-                let _ = mpv.set_property("hwdec", "no");
-                warn!(%endpoint, "hwdec-current idle — forced software decode");
-            }
+            let _ = present;
+            let _ = endpoint;
+            let _ = self;
         }
         #[cfg(target_os = "android")]
         {

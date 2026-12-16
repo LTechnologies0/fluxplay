@@ -251,13 +251,10 @@ impl LibFfmpeg {
         let ah = fh.max(h);
         let need = (aw as usize).saturating_mul(ah as usize).saturating_mul(4);
         let mut slot = self.pull_buf.lock().ok()?;
-        if slot.capacity() < need {
-            *slot = Vec::with_capacity(need);
-        }
-        // SAFETY: C memcpy writes all got_w*got_h*4 bytes on success.
-        unsafe {
-            slot.set_len(need);
-        }
+        // Safe zero-fill instead of set_len: if the C memcpy writes fewer bytes than
+        // `need`, we never read uninitialized memory. The zero-fill is negligible
+        // compared to video decoding.
+        slot.resize(need, 0);
         let mut got_w = 0;
         let mut got_h = 0;
         let ok = unsafe {

@@ -187,6 +187,10 @@ pub struct LibMpv {
     frame_dirty: Arc<AtomicBool>,
     /// Extra Arc ownership for the C update callback (`into_raw` / `from_raw`).
     frame_dirty_cb_raw: *const AtomicBool,
+    /// Per-instance skip-block flag — replaced the old `static SKIP_BLOCK` so that
+    /// one failed blocking render on one panel does not poison every other LibMpv
+    /// instance (each player has its own decode/render clock).
+    skip_block: AtomicBool,
     /// Reused tightly-packed RGBA scratch (render target).
     sw_rgba: Vec<u8>,
     /// Previous present buffer recycled to avoid alloc+memcpy every frame.
@@ -251,6 +255,7 @@ impl LibMpv {
             render: ptr::null_mut(),
             frame_dirty: Arc::new(AtomicBool::new(false)),
             frame_dirty_cb_raw: ptr::null(),
+            skip_block: AtomicBool::new(false),
             sw_rgba: Vec::new(),
             sw_recycle: Vec::new(),
             sw_rgb0: Vec::new(),
@@ -501,15 +506,9 @@ impl LibMpv {
         }
 
         let need = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-        if self.sw_rgba.len() != need {
-            if self.sw_rgba.capacity() < need {
-                self.sw_rgba = Vec::with_capacity(need);
-            }
-            // SAFETY: mpv SW render overwrites every byte before we read.
-            unsafe {
-                self.sw_rgba.set_len(need);
-            }
-        }
+        // Safe zero-fill instead of set_len: if mpv writes fewer bytes than `need`,
+        // we never read uninitialized memory.
+        self.sw_rgba.resize(need, 0);
 
         let mut size = [w as c_int, h as c_int];
         let mut stride = (w as usize) * 4;
@@ -522,10 +521,8 @@ impl LibMpv {
         let fmt_rgb0 = FMT_RGB0.get_or_init(|| CString::new("rgb0").expect("static fmt"));
 
         let mut try_render = |fmt: &CString, buf: &mut [u8], stride: &mut usize| -> c_int {
-            use std::sync::atomic::AtomicBool;
-            static SKIP_BLOCK: AtomicBool = AtomicBool::new(false);
             let mut block_for_target: c_int = 0;
-            let skip = SKIP_BLOCK.load(Ordering::Relaxed);
+            let skip = self.skip_block.load(Ordering::Relaxed);
             let mut params = [
                 MpvRenderParam {
                     type_: MPV_RENDER_PARAM_SW_SIZE,
@@ -562,7 +559,7 @@ impl LibMpv {
             ];
             let code = unsafe { mpv_render_context_render(self.render, params.as_mut_ptr()) };
             if code < 0 && !skip {
-                SKIP_BLOCK.store(true, Ordering::Relaxed);
+                self.skip_block.store(true, Ordering::Relaxed);
                 params[4] = MpvRenderParam {
                     type_: MPV_RENDER_PARAM_INVALID,
                     data: ptr::null_mut(),
@@ -660,41 +657,26 @@ impl LibMpv {
         self.free_render();
         let _ = self.command(&["stop"]);
         let _ = self.set_property("pause", "yes");
-        // Android: never block the UI/NativeActivity thread (ANR). Desktop: brief drain.
-        #[cfg(target_os = "android")]
-        {
-            let _ = unsafe { mpv_wait_event(self.ctx, 0.0) };
-            // mpv_terminate_destroy can join demux — defer off UI thread on zap/stop.
-            let ctx = std::mem::replace(&mut self.ctx, ptr::null_mut());
-            if !ctx.is_null() {
-                // Pass as usize so the destroy thread is Send (raw *mut isn't).
-                let ctx_addr = ctx as usize;
-                let _ = std::thread::Builder::new()
-                    .name("flux-mpv-destroy".into())
-                    .spawn(move || {
+        // Never block the calling thread (UI or otherwise) for mpv teardown:
+        // mpv_terminate_destroy can join the demuxer/decoder threads and take
+        // tens to hundreds of ms. Defer it to a background thread on every
+        // platform, mirroring the Android ANR-avoidance path.
+        let ctx = std::mem::replace(&mut self.ctx, ptr::null_mut());
+        if !ctx.is_null() {
+            // Pass as usize so the destroy thread is Send (raw *mut isn't).
+            let ctx_addr = ctx as usize;
+            let _ = std::thread::Builder::new()
+                .name("flux-mpv-destroy".into())
+                .spawn(move || {
+                    #[cfg(target_os = "android")]
+                    {
                         let _life = android_mpv_life()
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        debug!("LibMpv terminate_destroy (async)");
-                        unsafe { mpv_terminate_destroy(ctx_addr as *mut mpv_handle) };
-                    });
-            }
-            return;
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-            while std::time::Instant::now() < deadline {
-                let ev = unsafe { mpv_wait_event(self.ctx, 0.05) };
-                if ev.is_null() {
-                    break;
-                }
-                let id = unsafe { (*ev).event_id };
-                if id == MPV_EVENT_NONE || id == MPV_EVENT_SHUTDOWN {
-                    break;
-                }
-            }
-            self.ctx_destroy();
+                    }
+                    debug!("LibMpv terminate_destroy (async)");
+                    unsafe { mpv_terminate_destroy(ctx_addr as *mut mpv_handle) };
+                });
         }
     }
 
