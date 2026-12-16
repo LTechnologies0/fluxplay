@@ -81,10 +81,10 @@ extern "C" {
     fn mpv_render_context_create(
         res: *mut *mut mpv_render_context,
         mpv: *mut mpv_handle,
-        params: *mut MpvRenderParam,
+        params: *const MpvRenderParam,
     ) -> c_int;
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
-    fn mpv_render_context_render(ctx: *mut mpv_render_context, params: *mut MpvRenderParam)
+    fn mpv_render_context_render(ctx: *mut mpv_render_context, params: *const MpvRenderParam)
         -> c_int;
     fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     fn mpv_render_context_report_swap(ctx: *mut mpv_render_context);

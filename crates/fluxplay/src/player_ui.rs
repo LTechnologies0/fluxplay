@@ -98,8 +98,8 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
         };
         // Over video the header is always a dark scrim with light ink, whatever the
         // app theme.
-        let title_ink = color_alpha(ui.inverse_on_surface(), alpha);
-        let meta_ink = color_alpha(ui.inverse_on_surface(), alpha * 0.72);
+        let title_ink = ui.inverse_on_surface().scale_alpha(alpha);
+        let meta_ink = ui.inverse_on_surface().scale_alpha(alpha * 0.72);
         let title_block = column![
             text(truncate(p.title, 64))
                 .size(TYPE_TITLE_M)
@@ -261,8 +261,8 @@ fn exit_dialog(ui: UiTheme) -> Element<'static, Message> {
     // Precompute colors; Color is Copy, so closures below own their copies via `move`.
     let scrim_color = ui.scrim_heavy();
     let text_color = ui.inverse_on_surface();
-    let card_bg_color = color_alpha(ui.primary_container(), 0.12);
-    let card_bg = color_alpha(ui.inverse_surface(), 0.96);
+    let card_bg_color = ui.primary_container().scale_alpha(0.12);
+    let card_bg = ui.inverse_surface().scale_alpha(0.96);
     let scrim = mouse_area(
         container(Space::new().width(Fill).height(Fill))
             .width(Fill)
@@ -295,7 +295,7 @@ fn exit_dialog(ui: UiTheme) -> Element<'static, Message> {
             text("Fermer").size(20).color(text_color),
             text("Fermer seulement le lecteur, ou quitter FluxPlay ?")
                 .size(14)
-                .color(color_alpha(text_color, 0.78)),
+                .color(text_color.scale_alpha(0.78)),
             choice("Fermer le lecteur", Message::ClosePlayerWindow),
             choice("Quitter FluxPlay", Message::PlayerQuitApp),
             choice("Annuler", Message::PlayerDismissExit),
@@ -626,12 +626,7 @@ fn dock_fill(ui: UiTheme, alpha: f32) -> Color {
     } else {
         Color::from_rgb8(0x05, 0x08, 0x0E)
     };
-    color_alpha(base, 0.72 * alpha)
-}
-
-/// Apply an alpha multiplier to a color (iced::Color has no alpha_mul).
-fn color_alpha(c: Color, a: f32) -> Color {
-    Color::from_rgba(c.r, c.g, c.b, c.a * a)
+    base.scale_alpha(0.72 * alpha)
 }
 
 /// Floating vibrant toolbar + seek S (M3 Expressive hero).
@@ -1025,7 +1020,7 @@ fn clock(secs: f64) -> String {
 fn dock_slider_style(ui: UiTheme, theme: &Theme, status: slider::Status) -> slider::Style {
     let mut st = slider::default(theme, status);
     st.rail.backgrounds.0 = Background::Color(ui.surface_container_highest());
-    st.rail.backgrounds.1 = Background::Color(color_alpha(ui.on_primary_container(), 0.22));
+    st.rail.backgrounds.1 = Background::Color(ui.on_primary_container().scale_alpha(0.22));
     st.rail.width = 3.0;
     st.handle.background = Background::Color(ui.on_primary_container());
     st.handle.border_color = Color::TRANSPARENT;
