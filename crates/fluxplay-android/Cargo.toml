@@ -13,6 +13,11 @@ path = "src/lib.rs"
 
 [dependencies]
 fluxplay = { path = "../fluxplay", default-features = false, features = ["native-player"] }
+# `native-player` pulls `native-ffmpeg` into the feature chain, but on Android
+# `fluxplay_has_ffmpeg` is never emitted by build.rs (FFmpeg embed is Linux
+# desktop only). Only `native-mpv` (vendored libmpv + soft RGBA) is functional
+# here; `native-ffmpeg` in the chain is inert. Keep `native-player` so mpv FFI
+# and native decode are available.
 log = "0.4"
 
 [target.'cfg(target_os = "android")'.dependencies]

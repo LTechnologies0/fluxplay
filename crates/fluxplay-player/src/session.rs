@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::backend::{BackendId, MediaTrack, NativePlayer, PlayOptions, VideoRect};
-use crate::{route, url_endpoint, RoutedStream};
+use crate::{PlayerError, route, url_endpoint, RoutedStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -825,6 +825,10 @@ impl StreamSession {
         self.subtitle_tracks_cache.clone()
     }
 
+    /// Select audio track by id. Returns `true` on success.
+    ///
+    /// The backend's `Result<()>` is intentionally collapsed to `bool` here:
+    /// callers (the UI) only need success/failure, and the error is logged.
     pub fn set_audio_track(&mut self, id: i64) -> bool {
         // A manual pick wins over the automatic language choice.
         self.audio_lang_applied = true;
@@ -842,6 +846,10 @@ impl StreamSession {
         }
     }
 
+    /// Select subtitle track by id (`None` = disable). Returns `true` on success.
+    ///
+    /// The backend's `Result<()>` is intentionally collapsed to `bool` here:
+    /// callers (the UI) only need success/failure, and the error is logged.
     pub fn set_subtitle_track(&mut self, id: Option<i64>) -> bool {
         self.subs_hold_off = id.is_none();
         match self.native.set_subtitle_track(id) {
@@ -1406,7 +1414,7 @@ impl StreamSession {
         let _ = self.apply_color_and_filters();
     }
 
-    fn apply_color_and_filters(&mut self) -> Result<(), ()> {
+    fn apply_color_and_filters(&mut self) -> Result<(), PlayerError> {
         let (mut b, mut c, mut s, mut g) = self.color_base;
         if self.night_vf {
             b -= 12;
@@ -1414,18 +1422,12 @@ impl StreamSession {
             g -= 12;
             c += 5;
         }
-        if self
-            .native
-            .set_color_adjust(
-                b.clamp(-100, 100),
-                c.clamp(-100, 100),
-                s.clamp(-100, 100),
-                g.clamp(-100, 100),
-            )
-            .is_err()
-        {
-            return Err(());
-        }
+        self.native.set_color_adjust(
+            b.clamp(-100, 100),
+            c.clamp(-100, 100),
+            s.clamp(-100, 100),
+            g.clamp(-100, 100),
+        )?;
         if self.native.android_surface_present() {
             return Ok(());
         }
@@ -1433,13 +1435,11 @@ impl StreamSession {
     }
 
     /// Re-apply soft vf chain after layout/rotate (keeps aspect-safe scale in sync).
-    // Unit error mirrors the internal filter-apply chain; callers only check is_err().
-    #[allow(clippy::result_unit_err)]
-    pub fn refresh_soft_filters(&mut self) -> Result<(), ()> {
+    pub fn refresh_soft_filters(&mut self) -> Result<(), PlayerError> {
         self.apply_video_filters()
     }
 
-    fn apply_video_filters(&mut self) -> Result<(), ()> {
+    fn apply_video_filters(&mut self) -> Result<(), PlayerError> {
         if self.native.android_surface_present() {
             return Ok(());
         }
@@ -1460,7 +1460,7 @@ impl StreamSession {
             Ok(()) => Ok(()),
             Err(e) => {
                 warn!(error = %e, vf = %vf, "set_vf failed");
-                Err(())
+                Err(e)
             }
         }
     }

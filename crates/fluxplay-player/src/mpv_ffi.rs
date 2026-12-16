@@ -129,6 +129,12 @@ pub fn register_android_java_vm(_vm: *mut c_void) -> bool {
 
 /// Whether the libmpv shared library can be loaded at runtime.
 ///
+/// Defined twice under mutually exclusive `#[cfg]`:
+/// - Windows: probes `libmpv-2.dll` at runtime (delay-loaded, may be absent).
+/// - Other platforms: always true (libmpv is statically linked or absent at
+///   build time, so no runtime probe is meaningful).
+/// Callers gate embedded-mpv features on this.
+///
 /// Windows links `libmpv-2.dll` with `/DELAYLOAD`: the exe starts without it and
 /// the first `mpv_*` call would fault, so callers probe here first.
 #[cfg(windows)]

@@ -1,4 +1,11 @@
 //! In-process FFmpeg demux/decode → RGBA (embedded in iced, same model as libmpv SW render).
+//!
+//! The `flux_ffmpeg_*` extern "C" symbols (lines ~82-100 below) are **not** part of
+//! the vendored FFmpeg headers in `vendor/ffmpeg-include/`. They are provided by
+//! the custom C embed `native/ffmpeg_embed.c`, compiled by `build.rs` only on
+//! Linux desktop (`setup_ffmpeg`). On other platforms these FFI declarations are
+//! compiled out via `#[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]`
+//! and `fluxplay_has_ffmpeg` is never emitted, so the module is empty.
 
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
