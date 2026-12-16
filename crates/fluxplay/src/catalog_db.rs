@@ -201,7 +201,9 @@ impl CatalogDb {
         }
         let (ch, vod, series) = self.counts_for(enabled_ids);
         if ch + vod + series == 0 {
-            return true;
+            // Une DB vide n'est pas "fraîche" : il faut au moins un sync pour
+            // remplir le catalogue, sinon on tourne en boucle sans jamais charger.
+            return false;
         }
         for &id in enabled_ids {
             let Some(ts) = self.last_full_sync_secs(id) else {
@@ -213,7 +215,7 @@ impl CatalogDb {
                 return false;
             }
         }
-        false
+        true
     }
 
     /// Remove profile DB + on-disk folder.

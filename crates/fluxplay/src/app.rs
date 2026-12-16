@@ -6965,9 +6965,17 @@ impl FluxPlay {
                 let current = self.selected_vod_category.as_ref() == Some(&category);
                 match result {
                     Ok(items) => {
+                        // category.id peut porter un suffix de shelf (ex: "123::manga")
+                        // tandis que v.category_id est l'ID brut ("123"). On extrait
+                        // l'ID brut pour que la suppression des anciens items de la
+                        // catégorie fonctionne (sinon duplication à chaque recharge).
+                        let base = crate::names::category_shelf(&category.id).0;
+                        let cat_source = category.source_id;
                         self.bundle.vod.retain(|v| {
-                            !category.matches(v.source_id, v.category_id.as_deref())
-                                || !v.source_id.is_some_and(|s| sources.contains(&s))
+                            let same_cat = v.category_id.as_deref() == Some(base);
+                            let same_source = cat_source.is_none_or(|sid| v.source_id == Some(sid));
+                            let reloaded = v.source_id.is_some_and(|s| sources.contains(&s));
+                            !(same_cat && same_source && reloaded)
                         });
                         let n = items.len();
                         self.bundle.vod.extend(items);
@@ -6991,9 +6999,13 @@ impl FluxPlay {
                 let current = self.selected_series_category.as_ref() == Some(&category);
                 match result {
                     Ok(items) => {
+                        let base = crate::names::category_shelf(&category.id).0;
+                        let cat_source = category.source_id;
                         self.bundle.series.retain(|s| {
-                            !category.matches(s.source_id, s.category_id.as_deref())
-                                || !s.source_id.is_some_and(|id| sources.contains(&id))
+                            let same_cat = s.category_id.as_deref() == Some(base);
+                            let same_source = cat_source.is_none_or(|sid| s.source_id == Some(sid));
+                            let reloaded = s.source_id.is_some_and(|id| sources.contains(&id));
+                            !(same_cat && same_source && reloaded)
                         });
                         let n = items.len();
                         self.bundle.series.extend(items);
@@ -7114,13 +7126,6 @@ impl FluxPlay {
                             crate::names::display_title(&item.name),
                             item.seasons.len()
                         );
-                    }
-                    if !item.seasons.is_empty() {
-                        if let (Some(db), Some(sid)) = (&self.catalog_db, item.source_id) {
-                            let mut saved = item.clone();
-                            saved.source_id = Some(sid);
-                            let _ = db.persist_series(&saved);
-                        }
                     }
                     let mut to_persist: Option<SeriesItem> = None;
                     let existing = series_pos(&self.bundle.series, &item.id, item.source_id)
@@ -15112,20 +15117,18 @@ type BrowseRows = Vec<(usize, String, String, Option<String>, Option<Uuid>)>;
 /// every id-keyed lookup must prefer the exact pair when a source is known.
 fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        if let Some(i) = vod.iter().position(|v| v.id == id && v.source_id == Some(src)) {
-            return Some(i);
-        }
+        vod.iter().position(|v| v.id == id && v.source_id == Some(src))
+    } else {
+        vod.iter().position(|v| v.id == id)
     }
-    vod.iter().position(|v| v.id == id)
 }
 
 fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        if let Some(i) = series.iter().position(|s| s.id == id && s.source_id == Some(src)) {
-            return Some(i);
-        }
+        series.iter().position(|s| s.id == id && s.source_id == Some(src))
+    } else {
+        series.iter().position(|s| s.id == id)
     }
-    series.iter().position(|s| s.id == id)
 }
 
 /// Stable scrollable id fragment for a category selection
