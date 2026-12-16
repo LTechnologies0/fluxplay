@@ -659,10 +659,14 @@ impl XtreamClient {
         let Value::Array(arr) = value else {
             return None;
         };
-        if arr.is_empty() || arr.len() < 8 {
-            // Tiny payloads often mean "need category_id".
+        if arr.is_empty() {
+            // Panel returned an empty list — fall back to per-category walk.
             return None;
         }
+        // Any non-empty dump is accepted: items that fail to deserialize
+        // (wrong shape, error placeholder, …) are silently skipped by
+        // `map_vod_dump`. No arbitrary size threshold — a panel with 3 VODs
+        // is still better than N extra HTTP requests for a category walk.
         let client = self.clone();
         match tokio::task::spawn_blocking(move || client.map_vod_dump(arr)).await {
             Ok(out) => {
@@ -770,9 +774,11 @@ impl XtreamClient {
         let Value::Array(arr) = value else {
             return None;
         };
-        if arr.is_empty() || arr.len() < 8 {
+        if arr.is_empty() {
+            // Panel returned an empty list — fall back to per-category walk.
             return None;
         }
+        // Any non-empty dump is accepted — see `try_load_all_vod`.
         let client = self.clone();
         match tokio::task::spawn_blocking(move || client.map_series_dump(arr)).await {
             Ok(out) => {
