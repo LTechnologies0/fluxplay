@@ -1013,6 +1013,8 @@ pub(crate) enum Message {
         vod: Vec<(String, Option<uuid::Uuid>, crate::metadata::MetaPatch)>,
     },
     OpenImdb(String),
+    /// Open a YouTube trailer URL in the external browser.
+    OpenTrailer(String),
     /// Actor chip on a film / series page.
     OpenActor(String),
     ActorLoaded {
@@ -6676,6 +6678,20 @@ impl FluxPlay {
                 {
                     let _ = open::that(&url);
                     self.status = format!("IMDb · {id_or_query}");
+                }
+            }
+            Message::OpenTrailer(url) => {
+                #[cfg(target_os = "android")]
+                {
+                    match crate::android_intent::open_url(&url, None) {
+                        Ok(()) => self.status = format!("Bande-annonce · {url}"),
+                        Err(e) => self.status = format!("Bande-annonce: {e}"),
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    let _ = open::that(&url);
+                    self.status = format!("Bande-annonce · {url}");
                 }
             }
             Message::SetExternalPlayer(id) => {
@@ -13001,11 +13017,17 @@ impl FluxPlay {
         year: Option<&str>,
         genre: Option<&str>,
         rating: Option<&str>,
+        imdb_votes: Option<&str>,
         runtime: Option<&str>,
         rated: Option<&str>,
         plot: Option<&str>,
         people: [Option<&str>; 3],
         facts: [Option<&str>; 3],
+        backdrop: Option<&str>,
+        trailer: Option<&str>,
+        keywords: Option<&str>,
+        production_companies: Option<&str>,
+        collection: Option<&str>,
     ) -> DetailText {
         use crate::metadata as md;
         let title = crate::names::display_title(name);
@@ -13022,6 +13044,7 @@ impl FluxPlay {
             year: md::fmt_year(year).or_else(|| crate::names::parse_item_title(name).year),
             genre: genre_src.as_deref().map(|g| self.tr(g).to_string()),
             rating: md::fmt_rating(rating),
+            imdb_votes: md::fmt_imdb_votes(imdb_votes),
             runtime: md::fmt_runtime(runtime),
             rated: md::fmt_rated(rated),
             plot: plot_src.as_deref().map(|p| self.tr(p).to_string()),
@@ -13038,6 +13061,11 @@ impl FluxPlay {
             .filter_map(|(k, v)| v.map(|v| (k, v)))
             .collect(),
             title,
+            backdrop: backdrop.map(|b| b.to_string()),
+            trailer: trailer.map(|t| t.to_string()),
+            keywords: md::fmt_keywords(keywords),
+            production_companies: md::fmt_production_companies(production_companies),
+            collection: md::fmt_collection(collection),
         }
     }
 
@@ -13062,6 +13090,7 @@ impl FluxPlay {
             detail.year.as_deref(),
             if cats.is_empty() { None } else { Some(cats.as_str()) },
             detail.rating.as_deref(),
+            detail.imdb_votes.as_deref(),
             detail.runtime.as_deref(),
             detail.rated.as_deref(),
             detail.plot.as_deref(),
@@ -13075,6 +13104,11 @@ impl FluxPlay {
                 detail.language.as_deref(),
                 detail.awards.as_deref(),
             ],
+            detail.backdrop.as_deref(),
+            detail.trailer.as_deref(),
+            detail.keywords.as_deref(),
+            detail.production_companies.as_deref(),
+            detail.collection.as_deref(),
         );
         browser::media_detail_page(
             ui,
@@ -13116,6 +13150,12 @@ impl FluxPlay {
                 Message::ToggleFavorite(detail.id.clone(), detail.source_id),
             )),
             None,
+            t.backdrop.as_deref(),
+            t.trailer.as_deref(),
+            t.keywords.as_deref(),
+            t.production_companies.as_deref(),
+            t.collection.as_deref(),
+            t.imdb_votes.as_deref(),
         )
     }
 
@@ -13364,6 +13404,7 @@ impl FluxPlay {
             detail.year.as_deref(),
             if cats.is_empty() { None } else { Some(cats.as_str()) },
             detail.rating.as_deref(),
+            detail.imdb_votes.as_deref(),
             detail.runtime.as_deref(),
             detail.rated.as_deref(),
             detail.plot.as_deref(),
@@ -13377,6 +13418,11 @@ impl FluxPlay {
                 detail.language.as_deref(),
                 detail.awards.as_deref(),
             ],
+            detail.backdrop.as_deref(),
+            detail.trailer.as_deref(),
+            detail.keywords.as_deref(),
+            detail.production_companies.as_deref(),
+            detail.collection.as_deref(),
         );
 
         let season = detail
@@ -13535,6 +13581,12 @@ impl FluxPlay {
                         Message::ToggleEpisodeAlert,
                     )
                 }),
+            t.backdrop.as_deref(),
+            t.trailer.as_deref(),
+            t.keywords.as_deref(),
+            t.production_companies.as_deref(),
+            t.collection.as_deref(),
+            t.imdb_votes.as_deref(),
         )
     }
 
@@ -16067,6 +16119,7 @@ struct DetailText {
     year: Option<String>,
     genre: Option<String>,
     rating: Option<String>,
+    imdb_votes: Option<String>,
     runtime: Option<String>,
     rated: Option<String>,
     plot: Option<String>,
@@ -16075,6 +16128,11 @@ struct DetailText {
     director: Option<String>,
     writer: Option<String>,
     facts: Vec<(&'static str, String)>,
+    backdrop: Option<String>,
+    trailer: Option<String>,
+    keywords: Option<String>,
+    production_companies: Option<String>,
+    collection: Option<String>,
 }
 
 /// Copy `src` into `dst` when it carries real text (panels send "", "N/A", "0").

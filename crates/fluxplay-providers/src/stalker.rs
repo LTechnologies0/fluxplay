@@ -445,6 +445,7 @@ impl StalkerClient {
                 category_id: genre.clone(),
                 genre,
                 imdb_id: None,
+                imdb_votes: None,
                 actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
                 director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
                 writer: None,
@@ -455,6 +456,11 @@ impl StalkerClient {
                 country: None,
                 source_id: Some(self.source_id),
                 added: None,
+                backdrop: None,
+                trailer: None,
+                keywords: None,
+                production_companies: None,
+                collection: None,
             });
         }
         info!(source_id = %self.source_id, vod = out.len(), "Stalker VOD loaded");
@@ -523,6 +529,7 @@ impl StalkerClient {
                 category_id: genre.clone(),
                 genre,
                 imdb_id: None,
+                imdb_votes: None,
                 actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
                 director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
                 writer: None,
@@ -534,6 +541,14 @@ impl StalkerClient {
                 seasons: Vec::new(),
                 source_id: Some(self.source_id),
                 added: None,
+                backdrop: None,
+                trailer: None,
+                keywords: None,
+                production_companies: None,
+                collection: None,
+                seasons_count: None,
+                episodes_count: None,
+                status: None,
             });
         }
         info!(source_id = %self.source_id, series = out.len(), "Stalker series loaded");

@@ -22,8 +22,10 @@ pub struct MetaPatch {
     pub genre: Option<String>,
     pub plot: Option<String>,
     pub poster: Option<String>,
+    pub backdrop: Option<String>,
     pub rating: Option<String>,
     pub imdb_id: Option<String>,
+    pub imdb_votes: Option<String>,
     pub actors: Option<String>,
     pub director: Option<String>,
     pub writer: Option<String>,
@@ -32,6 +34,13 @@ pub struct MetaPatch {
     pub awards: Option<String>,
     pub language: Option<String>,
     pub country: Option<String>,
+    pub keywords: Option<String>,
+    pub production_companies: Option<String>,
+    pub collection: Option<String>,
+    pub trailer: Option<String>,
+    pub seasons_count: Option<u32>,
+    pub episodes_count: Option<u32>,
+    pub status: Option<String>,
 }
 
 /// One other title an actor appears in (IMDb id + poster when Wikidata has them).
@@ -413,8 +422,10 @@ impl MetaPatch {
         fill!(year);
         fill!(genre);
         fill!(poster);
+        fill!(backdrop);
         // First match wins: a later title search must not swap in another film's id.
         fill!(imdb_id);
+        fill!(imdb_votes);
         fill!(rating);
         fill!(actors);
         fill!(director);
@@ -424,6 +435,13 @@ impl MetaPatch {
         fill!(awards);
         fill!(language);
         fill!(country);
+        fill!(keywords);
+        fill!(production_companies);
+        fill!(collection);
+        fill!(trailer);
+        fill!(seasons_count);
+        fill!(episodes_count);
+        fill!(status);
         // Sources merge in trust order (OMDb → TVMaze → iTunes → Wikipedia): a later,
         // longer text only replaces a blurb — a same-name Wikipedia article or a
         // loose iTunes hit must not override the matched film's synopsis.
@@ -441,8 +459,10 @@ impl MetaPatch {
             && self.genre.is_none()
             && self.plot.is_none()
             && self.poster.is_none()
+            && self.backdrop.is_none()
             && self.rating.is_none()
             && self.imdb_id.is_none()
+            && self.imdb_votes.is_none()
             && self.actors.is_none()
             && self.director.is_none()
             && self.writer.is_none()
@@ -451,6 +471,13 @@ impl MetaPatch {
             && self.awards.is_none()
             && self.language.is_none()
             && self.country.is_none()
+            && self.keywords.is_none()
+            && self.production_companies.is_none()
+            && self.collection.is_none()
+            && self.trailer.is_none()
+            && self.seasons_count.is_none()
+            && self.episodes_count.is_none()
+            && self.status.is_none()
     }
 
     pub fn apply_vod(&self, item: &mut VodItem) {
@@ -474,6 +501,7 @@ impl MetaPatch {
         }
         set!(rating);
         set!(imdb_id);
+        set!(imdb_votes);
         set!(actors);
         set!(director);
         set!(writer);
@@ -482,6 +510,11 @@ impl MetaPatch {
         set!(awards);
         set!(language);
         set!(country);
+        set!(backdrop);
+        set!(trailer);
+        set!(keywords);
+        set!(production_companies);
+        set!(collection);
     }
 
     pub fn apply_series(&self, item: &mut SeriesItem) {
@@ -504,6 +537,7 @@ impl MetaPatch {
         }
         set!(rating);
         set!(imdb_id);
+        set!(imdb_votes);
         set!(actors);
         set!(director);
         set!(writer);
@@ -512,6 +546,14 @@ impl MetaPatch {
         set!(awards);
         set!(language);
         set!(country);
+        set!(backdrop);
+        set!(trailer);
+        set!(keywords);
+        set!(production_companies);
+        set!(collection);
+        set!(seasons_count);
+        set!(episodes_count);
+        set!(status);
     }
 }
 
@@ -1848,9 +1890,9 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
     };
     let lang = tmdb_lang();
     let path = if series {
-        format!("/tv/{id}?language={lang}&append_to_response=credits,content_ratings,external_ids")
+        format!("/tv/{id}?language={lang}&append_to_response=credits,content_ratings,external_ids,videos,keywords")
     } else {
-        format!("/movie/{id}?language={lang}&append_to_response=credits,release_dates")
+        format!("/movie/{id}?language={lang}&append_to_response=credits,release_dates,videos,keywords")
     };
     let body = tmdb_json(&path).await?;
     if from_imdb.is_none() {
@@ -1873,6 +1915,7 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
         genre: tmdb_joined(&body, "genres", "name"),
         plot: tmdb_overview(&body),
         poster: tmdb_poster(&body),
+        backdrop: tmdb_backdrop(&body),
         rating: tmdb_vote(&body),
         imdb_id: tmdb_imdb(&body).or_else(|| imdb_id.filter(|s| s.starts_with("tt")).map(str::to_string)),
         actors,
@@ -1887,6 +1930,13 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
         .and_then(|code| age_rating(Some(&code)).map(|age| age.label)),
         language: tmdb_spoken(&body),
         country: tmdb_country(&body),
+        keywords: tmdb_keywords(&body),
+        production_companies: tmdb_production_companies(&body),
+        collection: tmdb_collection(&body),
+        trailer: tmdb_trailer(&body),
+        seasons_count: if series { tmdb_seasons_count(&body) } else { None },
+        episodes_count: if series { tmdb_episodes_count(&body) } else { None },
+        status: if series { tmdb_status(&body) } else { None },
         ..Default::default()
     };
     if patch.is_empty() { None } else { Some(patch) }
@@ -2209,6 +2259,77 @@ fn tmdb_imdb(body: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Backdrop (fanart) URL from TMDB (`w780` size).
+fn tmdb_backdrop(body: &serde_json::Value) -> Option<String> {
+    let path = body.get("backdrop_path")?.as_str()?;
+    path.starts_with('/').then(|| format!("https://image.tmdb.org/t/p/w780{path}"))
+}
+
+/// YouTube trailer key from TMDB `videos` append_to_response.
+fn tmdb_trailer(body: &serde_json::Value) -> Option<String> {
+    let videos = body.get("videos")?.get("results")?.as_array()?;
+    for v in videos {
+        let site = v.get("site")?.as_str()?;
+        if site != "YouTube" {
+            continue;
+        }
+        let typ = v.get("type")?.as_str()?.to_ascii_lowercase();
+        // Prefer official trailer, then teaser, then any YouTube video.
+        if typ != "trailer" && typ != "teaser" {
+            continue;
+        }
+        let key = v.get("key")?.as_str()?;
+        if !key.is_empty() {
+            return Some(key.to_string());
+        }
+    }
+    None
+}
+
+/// TMDB keywords, comma-joined.
+fn tmdb_keywords(body: &serde_json::Value) -> Option<String> {
+    let kw = body.get("keywords")?.get("keywords")?.as_array()?;
+    let names: Vec<String> = kw
+        .iter()
+        .filter_map(|k| k.get("name")?.as_str().map(str::to_string))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// TMDB production companies, comma-joined.
+fn tmdb_production_companies(body: &serde_json::Value) -> Option<String> {
+    let names: Vec<String> = body
+        .get("production_companies")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| c.get("name")?.as_str().map(str::to_string))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// TMDB collection / franchise name.
+fn tmdb_collection(body: &serde_json::Value) -> Option<String> {
+    body.get("belongs_to_collection")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// TMDB number of seasons (series only).
+fn tmdb_seasons_count(body: &serde_json::Value) -> Option<u32> {
+    body.get("number_of_seasons")?.as_u64().map(|n| n as u32)
+}
+
+/// TMDB number of episodes (series only).
+fn tmdb_episodes_count(body: &serde_json::Value) -> Option<u32> {
+    body.get("number_of_episodes")?.as_u64().map(|n| n as u32)
+}
+
+/// TMDB series status ("Ended", "Returning Series", …).
+fn tmdb_status(body: &serde_json::Value) -> Option<String> {
+    body.get("status")?.as_str().map(str::to_string)
+}
+
 async fn omdb_get(url: &str, label: &str) -> Option<MetaPatch> {
     let gate = omdb_gate();
     if gate.blocked() {
@@ -2250,8 +2371,10 @@ async fn omdb_get(url: &str, label: &str) -> Option<MetaPatch> {
         genre: na(body.genre),
         plot: na(body.plot),
         poster: na(body.poster),
+        backdrop: None,
         rating: na(body.imdb_rating),
         imdb_id: na(body.imdb_id),
+        imdb_votes: na(body.imdb_votes),
         actors: na(body.actors),
         director: na(body.director),
         writer: na(body.writer),
@@ -2260,6 +2383,13 @@ async fn omdb_get(url: &str, label: &str) -> Option<MetaPatch> {
         awards: na(body.awards),
         language: na(body.language),
         country: na(body.country),
+        keywords: None,
+        production_companies: None,
+        collection: None,
+        trailer: None,
+        seasons_count: None,
+        episodes_count: None,
+        status: None,
     })
 }
 
@@ -2775,6 +2905,79 @@ pub fn fmt_rated(r: Option<&str>) -> Option<String> {
     (!is_placeholder_value(r) && !is_unrated(r)).then(|| r.to_string())
 }
 
+/// IMDb vote count → `"123 456 votes"` or `None`.
+pub fn fmt_imdb_votes(v: Option<&str>) -> Option<String> {
+    let v = v?.trim();
+    if is_placeholder_value(v) {
+        return None;
+    }
+    let n: u64 = v.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().ok()?;
+    if n == 0 {
+        return None;
+    }
+    // Group by thousands with spaces.
+    let s = n.to_string();
+    let grouped: String = s
+        .chars()
+        .rev()
+        .collect::<Vec<_>>()
+        .chunks(3)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .rev()
+        .collect();
+    Some(format!("{grouped} votes"))
+}
+
+/// TMDB keywords → `"keyword1, keyword2"`.
+pub fn fmt_keywords(k: Option<&str>) -> Option<String> {
+    let k = k?.trim();
+    if is_placeholder_value(k) {
+        return None;
+    }
+    Some(k.to_string())
+}
+
+/// Production companies → `"Company A · Company B"`.
+pub fn fmt_production_companies(c: Option<&str>) -> Option<String> {
+    let c = c?.trim();
+    if is_placeholder_value(c) {
+        return None;
+    }
+    Some(c.replace(", ", " · "))
+}
+
+/// Collection / franchise name.
+pub fn fmt_collection(c: Option<&str>) -> Option<String> {
+    let c = c?.trim();
+    if is_placeholder_value(c) {
+        return None;
+    }
+    Some(format!("Collection «{c}»"))
+}
+
+/// Series status label ("Ended", "Returning Series", …).
+pub fn fmt_status(s: Option<&str>) -> Option<String> {
+    let s = s?.trim();
+    if is_placeholder_value(s) {
+        return None;
+    }
+    let s = s.to_ascii_lowercase();
+    let label: String = match s.as_str() {
+        "ended" => "Terminée".to_string(),
+        "returning series" => "En cours".to_string(),
+        "in production" => "En production".to_string(),
+        "canceled" | "cancelled" => "Annulée".to_string(),
+        "pilot" => "Pilote".to_string(),
+        "scripted" => "Scénario en cours".to_string(),
+        "planned" => "Prévue".to_string(),
+        _ => s,
+    };
+    Some(label)
+}
+
 fn is_unrated(r: &str) -> bool {
     matches!(
         r.trim().to_ascii_lowercase().as_str(),
@@ -2877,6 +3080,21 @@ pub async fn lookup_poster_facts(name: &str, series: bool) -> PosterFacts {
         facts.rated = kitsu_age(&rating_query_title(&q.title)).await;
     }
     facts
+}
+
+/// YouTube trailer URL from a TMDB key. Returns the full https://www.youtube.com/watch?v=… URL.
+pub fn trailer_url(key: &str) -> String {
+    format!("https://www.youtube.com/watch?v={key}")
+}
+
+/// Public: fetch a TMDB trailer key for a title, returns the full YouTube URL.
+pub async fn lookup_trailer(name: &str, series: bool) -> Option<String> {
+    if !tmdb_configured() {
+        return None;
+    }
+    let patch = enrich_title_full(name, if series { "series" } else { "movie" }, None).await?;
+    let key = patch.trailer?;
+    Some(trailer_url(&key))
 }
 
 /// `Action, Adventure` / `Action et Aventure` → `Action`, `Aventure`.
@@ -3125,6 +3343,8 @@ struct OmdbResp {
     language: Option<String>,
     #[serde(rename = "Country")]
     country: Option<String>,
+    #[serde(rename = "imdbVotes")]
+    imdb_votes: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

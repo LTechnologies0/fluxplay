@@ -277,6 +277,24 @@ pub struct VodItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<i64>,
     pub source_id: Option<Uuid>,
+    /// Backdrop / fanart URL (TMDB, OMDb has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
+    /// YouTube trailer key (TMDB) or full URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailer: Option<String>,
+    /// TMDB keywords, comma-joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<String>,
+    /// Production companies, comma-joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_companies: Option<String>,
+    /// Collection / franchise name (TMDB belongs_to_collection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    /// IMDb vote count (e.g. "123456").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb_votes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,6 +339,33 @@ pub struct SeriesItem {
     /// Unix time the portal added this series.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<i64>,
+    /// Backdrop / fanart URL (TMDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
+    /// YouTube trailer key (TMDB) or full URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailer: Option<String>,
+    /// TMDB keywords, comma-joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<String>,
+    /// Production companies, comma-joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_companies: Option<String>,
+    /// Collection / franchise name (TMDB belongs_to_collection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    /// IMDb vote count (e.g. "123456").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb_votes: Option<String>,
+    /// Number of seasons (TMDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seasons_count: Option<u32>,
+    /// Number of episodes (TMDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episodes_count: Option<u32>,
+    /// Series status: "Ended", "Returning Series", etc. (TMDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

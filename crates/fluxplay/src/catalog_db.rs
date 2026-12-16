@@ -1002,6 +1002,7 @@ impl CatalogDb {
             rating: None,
             genre: None,
             imdb_id: None,
+            imdb_votes: None,
             actors: None,
             director: None,
             writer: None,
@@ -1013,6 +1014,11 @@ impl CatalogDb {
             category_id: None,
             source_id: Some(source_id),
             added: None,
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
         });
         if year.is_some() {
             item.year = year.map(str::to_string);
@@ -1089,6 +1095,7 @@ impl CatalogDb {
             rating: None,
             genre: None,
             imdb_id: None,
+            imdb_votes: None,
             actors: None,
             director: None,
             writer: None,
@@ -1101,6 +1108,14 @@ impl CatalogDb {
             source_id: Some(source_id),
             category_id: None,
             added: None,
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
+            seasons_count: None,
+            episodes_count: None,
+            status: None,
         });
         if year.is_some() {
             item.year = year.map(str::to_string);

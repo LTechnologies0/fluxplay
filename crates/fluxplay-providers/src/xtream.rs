@@ -715,6 +715,12 @@ impl XtreamClient {
                 .or_else(|| category_fallback.map(ToString::to_string)),
             added: s.added,
             source_id: Some(self.source_id),
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
+            imdb_votes: None,
         }
     }
 
@@ -755,6 +761,15 @@ impl XtreamClient {
                 .category_id
                 .or_else(|| category_fallback.map(ToString::to_string)),
             added: s.added,
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
+            imdb_votes: None,
+            seasons_count: None,
+            episodes_count: None,
+            status: None,
         }
     }
 
@@ -1064,6 +1079,15 @@ impl XtreamClient {
             source_id: Some(self.source_id),
             category_id: None,
             added: None,
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
+            imdb_votes: None,
+            seasons_count: None,
+            episodes_count: None,
+            status: None,
         })
     }
 
@@ -1220,6 +1244,12 @@ impl XtreamClient {
                 .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))),
             source_id: Some(self.source_id),
             added: None,
+            backdrop: None,
+            trailer: None,
+            keywords: None,
+            production_companies: None,
+            collection: None,
+            imdb_votes: None,
         })
     }
 

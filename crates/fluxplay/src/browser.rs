@@ -3313,6 +3313,18 @@ pub fn media_detail_page<'a>(
     favorite: Option<(bool, Message)>,
     // Bell: tell the viewer when a new episode of this series is out.
     alert: Option<(bool, Message)>,
+    // Backdrop / fanart URL shown behind the poster.
+    backdrop: Option<&str>,
+    // YouTube trailer URL — opens a play button.
+    trailer: Option<&str>,
+    // TMDB keywords, comma-joined.
+    keywords: Option<&str>,
+    // Production companies, comma-joined.
+    production_companies: Option<&str>,
+    // Collection / franchise name.
+    collection: Option<&str>,
+    // IMDb vote count (e.g. "123 456 votes").
+    imdb_votes: Option<&str>,
 ) -> Element<'a, Message> {
     let poster_w = if narrow { 140.0 } else { 200.0 };
     let poster_h = poster_w * 1.5;
@@ -3507,6 +3519,33 @@ pub fn media_detail_page<'a>(
             .into(),
         );
     }
+    // Trailer button — opens the YouTube trailer.
+    if let Some(trailer_url) = trailer.filter(|s| !s.trim().is_empty()) {
+        action_els.push(
+            mouse_area(
+                container(
+                    row![
+                        crate::icons::icon(crate::icons::Icon::Play, 16.0, ui.primary()),
+                        text("Bande-annonce").size(14).color(ui.primary()),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([10, 14]))
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(ui.surface_container())),
+                    border: Border {
+                        radius: RADIUS_FULL.into(),
+                        color: ui.primary(),
+                        width: 1.5,
+                    },
+                    ..Default::default()
+                }),
+            )
+            .on_press(Message::OpenTrailer(trailer_url.to_string()))
+            .into(),
+        );
+    }
     info = info.push(Row::with_children(action_els).spacing(SPACE_SM).wrap());
     info = info.push(Space::new().height(14.0));
     // The paragraph beside the poster is the synopsis; it does not need a title.
@@ -3554,11 +3593,26 @@ pub fn media_detail_page<'a>(
         }
     }
     if !defer_copy {
-        let facts: Vec<String> = facts
+        let mut facts: Vec<String> = facts
             .into_iter()
             .filter(|(_, v)| !v.trim().is_empty())
             .map(|(k, v)| format!("{k} · {v}"))
             .collect();
+        if let Some(c) = collection.filter(|s| !s.trim().is_empty()) {
+            facts.push(format!("Collection · {c}"));
+        }
+        if let Some(k) = keywords.filter(|s| !s.trim().is_empty()) {
+            facts.push(format!("Mots-clés · {k}"));
+        }
+        if let Some(p) = production_companies.filter(|s| !s.trim().is_empty()) {
+            facts.push(format!("Studios · {p}"));
+        }
+        if let Some(v) = imdb_votes.filter(|s| !s.trim().is_empty()) {
+            facts.push(format!("Votes IMDb · {v}"));
+        }
+        if let Some(b) = backdrop.filter(|s| !s.trim().is_empty()) {
+            facts.push(format!("Fanart · {b}"));
+        }
         if !facts.is_empty() {
             body = body.push(section_block(ui, "Informations", &facts.join("\n")));
         }
