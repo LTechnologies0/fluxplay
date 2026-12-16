@@ -992,7 +992,11 @@ impl CatalogDb {
         let Some(raw) = raw else {
             return Ok(());
         };
-        let mut item: VodItem = serde_json::from_str(&raw).unwrap_or_else(|_| VodItem {
+        let mut item: VodItem = match serde_json::from_str(&raw) {
+            Ok(i) => i,
+            Err(e) => {
+                warn!(%source_id, id, error = %e, "vod payload json parse failed, using defaults");
+                VodItem {
             id: id.to_string(),
             name: String::new(),
             stream_url: String::new(),
@@ -1019,7 +1023,9 @@ impl CatalogDb {
             keywords: None,
             production_companies: None,
             collection: None,
-        });
+                }
+            }
+        };
         if year.is_some() {
             item.year = year.map(str::to_string);
         }
@@ -1045,7 +1051,13 @@ impl CatalogDb {
     pub fn persist_vod(&self, item: &VodItem) -> rusqlite::Result<()> {
         let source_id = item.source_id.ok_or(rusqlite::Error::InvalidQuery)?;
         let sid = source_id.to_string();
-        let payload = serde_json::to_string(item).unwrap_or_default();
+        let payload = match serde_json::to_string(item) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!(%source_id, id = %item.id, error = %e, "persist_vod json serialize failed");
+                String::new()
+            }
+        };
         let conn = self.conn(source_id)?;
         let n = conn.execute(
             "UPDATE vod SET payload = ?1, year = ?2, genre = ?3, meta_ok = 1
@@ -1085,7 +1097,11 @@ impl CatalogDb {
         let Some(raw) = raw else {
             return Ok(());
         };
-        let mut item: SeriesItem = serde_json::from_str(&raw).unwrap_or_else(|_| SeriesItem {
+        let mut item: SeriesItem = match serde_json::from_str(&raw) {
+            Ok(i) => i,
+            Err(e) => {
+                warn!(%source_id, id, error = %e, "series payload json parse failed, using defaults");
+                SeriesItem {
             id: id.to_string(),
             name: String::new(),
             cover: None,
@@ -1116,7 +1132,9 @@ impl CatalogDb {
             seasons_count: None,
             episodes_count: None,
             status: None,
-        });
+                }
+            }
+        };
         if year.is_some() {
             item.year = year.map(str::to_string);
         }
@@ -1169,7 +1187,13 @@ impl CatalogDb {
         } else {
             item
         };
-        let payload = serde_json::to_string(effective).unwrap_or_default();
+        let payload = match serde_json::to_string(effective) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!(%source_id, id = %effective.id, error = %e, "persist_series json serialize failed");
+                String::new()
+            }
+        };
         let n = conn.execute(
             "UPDATE series SET payload = ?1, year = ?2, genre = ?3, meta_ok = 1
              WHERE source_id = ?4 AND id = ?5",

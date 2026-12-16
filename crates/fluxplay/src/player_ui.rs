@@ -337,7 +337,7 @@ fn skip_pill<'a>(label: &'static str, chrome_visible: bool, safe: Padding, ui: U
             left: 20.0,
         })
         .style(move |_t: &Theme, status| {
-            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let _hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
                 background: Some(Background::Color(ui.primary_container())),
                 text_color: ui.on_primary_container(),

@@ -562,14 +562,18 @@ fn http() -> reqwest::Client {
         "FluxPlay/{} (+metadata; public APIs only)",
         env!("CARGO_PKG_VERSION")
     );
-    fluxplay_providers::app_http(&ua, 14).unwrap_or_else(|_| {
+    fluxplay_providers::app_http(&ua, 14).unwrap_or_else(|e| {
+        warn!("http client builder failed, falling back to bare client: {}", e);
         // Never panic on a metadata lookup (release is panic=abort): fall
         // back to a bare client, like the image loader does.
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(14))
             .user_agent(ua)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
+            .unwrap_or_else(|e| {
+                warn!("bare http client build failed, using default client: {}", e);
+                reqwest::Client::new()
+            })
     })
 }
 
@@ -593,6 +597,7 @@ impl ApiGate {
 
     fn blocked(&self) -> bool {
         let Ok(g) = self.cooldown_until.lock() else {
+            warn!(api = self.name, "api gate mutex poisoned (cooldown)");
             return false;
         };
         matches!(*g, Some(t) if Instant::now() < t)
@@ -608,7 +613,10 @@ impl ApiGate {
                     None
                 }
             }),
-            Err(_) => None,
+            Err(_) => {
+                warn!(api = self.name, "api gate mutex poisoned (cooldown read)");
+                None
+            }
         };
         if let Some(wait) = cooldown_wait {
             debug!(api = self.name, ?wait, "api cooldown");
@@ -623,7 +631,10 @@ impl ApiGate {
                 *last = Some(now + wait);
                 wait
             }
-            Err(_) => Duration::ZERO,
+            Err(_) => {
+                warn!(api = self.name, "api gate mutex poisoned (last read/write)");
+                Duration::ZERO
+            }
         };
         if !sleep_for.is_zero() {
             tokio::time::sleep(sleep_for).await;
@@ -633,6 +644,8 @@ impl ApiGate {
     fn trip_429(&self, secs: u64) {
         if let Ok(mut g) = self.cooldown_until.lock() {
             *g = Some(Instant::now() + Duration::from_secs(secs));
+        } else {
+            warn!(api = self.name, "api gate mutex poisoned (trip_429)");
         }
         warn!(api = self.name, secs, "rate limited — cooling down");
     }
@@ -693,17 +706,30 @@ pub async fn french_plot(title: &str) -> Option<String> {
     let url = format!(
         "https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={q}&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exchars=700&format=json&utf8=1"
     );
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header("Accept", "application/json")
         .header("Accept-Language", "fr")
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "wikipedia send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%title, status = %resp.status(), "wikipedia status");
         return None;
     }
-    let body: serde_json::Value = resp.json().await.ok()?;
+    let body: serde_json::Value = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "wikipedia json");
+            return None;
+        }
+    };
     let pages = body.get("query")?.get("pages")?.as_object()?;
     let mut best: Option<(i64, String)> = None;
     for page in pages.values() {
@@ -743,19 +769,29 @@ async fn wiki_portrait(name: &str) -> Option<String> {
     let title = urlencoding_lite(name).replace('+', "%20");
     for host in ["fr.wikipedia.org", "en.wikipedia.org"] {
         let url = format!("https://{host}/api/rest_v1/page/summary/{title}");
-        let resp = http()
+        let resp = match http()
             .get(&url)
             .header("Accept", "application/json")
             .send()
             .await
-            .ok();
-        let Some(resp) = resp else { continue };
+        {
+            Ok(r) => r,
+            Err(e) => {
+                warn!(%name, host = %host, error = %fluxplay_providers::redact_error(&e), "wiki_portrait send");
+                continue;
+            }
+        };
         if !resp.status().is_success() {
+            warn!(%name, host = %host, status = %resp.status(), "wiki_portrait status");
             continue;
         }
-        let Some(body) = resp.json::<serde_json::Value>().await.ok() else {
-            continue;
-        };
+        let Some(body) = (match resp.json::<serde_json::Value>().await {
+            Ok(b) => Some(b),
+            Err(e) => {
+                warn!(%name, host = %host, error = %fluxplay_providers::redact_error(&e), "wiki_portrait json");
+                continue;
+            }
+        }) else { continue };
         if let Some(src) = body
             .get("thumbnail")
             .and_then(|t| t.get("source"))
@@ -779,17 +815,30 @@ async fn wikidata_portrait(qid: &str) -> Option<String> {
         "https://query.wikidata.org/sparql?format=json&query={}",
         urlencoding_lite(&sparql)
     );
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header("Accept", "application/sparql-results+json")
         .header("User-Agent", "FluxPlay/0.3 (cast photos)")
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%qid, error = %fluxplay_providers::redact_error(&e), "wikidata_portrait send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%qid, status = %resp.status(), "wikidata_portrait status");
         return None;
     }
-    let body: serde_json::Value = resp.json().await.ok()?;
+    let body: serde_json::Value = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%qid, error = %fluxplay_providers::redact_error(&e), "wikidata_portrait json");
+            return None;
+        }
+    };
     let img = body
         .get("results")?
         .get("bindings")?
@@ -875,16 +924,29 @@ async fn wiki_wikitext(page: &str) -> Option<String> {
         "https://en.wikipedia.org/w/api.php?action=parse&page={}&prop=wikitext&format=json&redirects=1",
         urlencoding_lite(page)
     );
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header("User-Agent", "FluxPlay/0.3 (cast photos)")
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(page = %page, error = %fluxplay_providers::redact_error(&e), "wiki_wikitext send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(page = %page, status = %resp.status(), "wiki_wikitext status");
         return None;
     }
-    let body: serde_json::Value = resp.json().await.ok()?;
+    let body: serde_json::Value = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(page = %page, error = %fluxplay_providers::redact_error(&e), "wiki_wikitext json");
+            return None;
+        }
+    };
     body.get("parse")?
         .get("wikitext")?
         .get("*")?
@@ -951,7 +1013,7 @@ async fn imdb_title_art(title: &str) -> Option<(Option<String>, Option<String>, 
     let letter = suggest_letter(title);
     let q = urlencoding_lite(title).replace('+', "%20");
     let url = format!("https://v3.sg.media-imdb.com/suggestion/{letter}/{q}.json");
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header(
             "User-Agent",
@@ -959,11 +1021,24 @@ async fn imdb_title_art(title: &str) -> Option<(Option<String>, Option<String>, 
         )
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(error = %fluxplay_providers::redact_error(&e), "imdb suggestion send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(status = %resp.status(), "imdb suggestion status");
         return None;
     }
-    let body: ImdbSuggest = resp.json().await.ok()?;
+    let body: ImdbSuggest = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(error = %fluxplay_providers::redact_error(&e), "imdb suggestion json");
+            return None;
+        }
+    };
     let is_title = |it: &ImdbSuggestItem| it.id.as_deref().unwrap_or("").starts_with("tt");
     let item = body
         .d
@@ -1005,7 +1080,7 @@ async fn imdb_person(name: &str) -> Option<ImdbPersonHit> {
     let letter = suggest_letter(name);
     let q = urlencoding_lite(name).replace('+', "%20");
     let url = format!("https://v3.sg.media-imdb.com/suggestion/{letter}/{q}.json");
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header(
             "User-Agent",
@@ -1013,11 +1088,24 @@ async fn imdb_person(name: &str) -> Option<ImdbPersonHit> {
         )
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(error = %fluxplay_providers::redact_error(&e), "imdb suggestion send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(status = %resp.status(), "imdb suggestion status");
         return None;
     }
-    let body: ImdbSuggest = resp.json().await.ok()?;
+    let body: ImdbSuggest = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(error = %fluxplay_providers::redact_error(&e), "imdb suggestion json");
+            return None;
+        }
+    };
     let people: Vec<_> = body
         .d
         .into_iter()
@@ -1095,11 +1183,24 @@ async fn wikidata_person_qid(name: &str) -> Option<String> {
         "https://www.wikidata.org/w/api.php?action=wbsearchentities&search={}&language=fr&uselang=fr&format=json&type=item&limit=5",
         urlencoding_lite(name)
     );
-    let resp = http().get(&url).send().await.ok()?;
+    let resp = match http().get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%name, error = %fluxplay_providers::redact_error(&e), "wikidata_person_qid send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%name, status = %resp.status(), "wikidata_person_qid status");
         return None;
     }
-    let body: WikiSearch = resp.json().await.ok()?;
+    let body: WikiSearch = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%name, error = %fluxplay_providers::redact_error(&e), "wikidata_person_qid json");
+            return None;
+        }
+    };
     let mut best: Option<&WikiHit> = None;
     for hit in &body.search {
         let label_ok = hit
@@ -1147,17 +1248,30 @@ async fn wikidata_credits(qid: &str, except_title: &str) -> Option<Vec<ActorCred
         "https://query.wikidata.org/sparql?format=json&query={}",
         urlencoding_lite(&sparql)
     );
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header("Accept", "application/sparql-results+json")
         .header("User-Agent", "FluxPlay/0.3 (cast photos)")
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%qid, error = %fluxplay_providers::redact_error(&e), "wikidata_credits send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%qid, status = %resp.status(), "wikidata_credits status");
         return None;
     }
-    let body: SparqlResp = resp.json().await.ok()?;
+    let body: SparqlResp = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%qid, error = %fluxplay_providers::redact_error(&e), "wikidata_credits json");
+            return None;
+        }
+    };
     let mut credits = Vec::new();
     let mut seen = Vec::new();
     for row in body.results.bindings {
@@ -1226,11 +1340,24 @@ async fn wikidata_rating(title: &str, year: Option<&str>, _series: bool) -> Opti
         "https://query.wikidata.org/sparql?format=json&query={}",
         urlencoding_lite(&sparql)
     );
-    let resp = http().get(&url).send().await.ok()?;
+    let resp = match http().get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "wikidata_rating send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%title, status = %resp.status(), "wikidata_rating status");
         return None;
     }
-    let body: SparqlResp = resp.json().await.ok()?;
+    let body: SparqlResp = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "wikidata_rating json");
+            return None;
+        }
+    };
     let code = body
         .results
         .bindings
@@ -1251,16 +1378,29 @@ async fn kitsu_age(title: &str) -> Option<String> {
         "https://kitsu.io/api/edge/anime?filter[text]={}&page[limit]=4",
         urlencoding_lite(title)
     );
-    let resp = http()
+    let resp = match http()
         .get(&url)
         .header("Accept", "application/vnd.api+json")
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "kitsu_age send");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
+        warn!(%title, status = %resp.status(), "kitsu_age status");
         return None;
     }
-    let body: KitsuResp = resp.json().await.ok()?;
+    let body: KitsuResp = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(%title, error = %fluxplay_providers::redact_error(&e), "kitsu_age json");
+            return None;
+        }
+    };
     let hit = body.data.into_iter().find(|item| {
         item.attributes
             .as_ref()
@@ -1556,7 +1696,13 @@ async fn tvmaze_show(name: &str) -> Option<MetaPatch> {
         "https://api.tvmaze.com/singlesearch/shows?q={}",
         urlencoding_lite(name)
     );
-    let resp = http().get(&url).send().await.ok()?;
+    let resp = match http().get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(%name, error = %fluxplay_providers::redact_error(&e), "tvmaze send");
+            return None;
+        }
+    };
     let status = resp.status();
     if !status.is_success() {
         if status.as_u16() == 429 {
@@ -1706,7 +1852,13 @@ async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
             url.push_str("&y=");
             url.push_str(y);
         }
-        let Some(resp) = http().get(&url).send().await.ok() else {
+        let Some(resp) = (match http().get(&url).send().await {
+            Ok(r) => Some(r),
+            Err(e) => {
+                warn!(query = %title_q, error = %fluxplay_providers::redact_error(&e), "omdb search send");
+                continue;
+            }
+        }) else {
             continue;
         };
         if resp.status().as_u16() == 429 {
@@ -1717,6 +1869,7 @@ async fn omdb_search_best(q: &TitleQuery, kind: &str) -> Option<MetaPatch> {
             continue;
         }
         let Ok(body) = resp.json::<OmdbSearchResp>().await else {
+            warn!(query = %title_q, error = "json parse", "omdb search json");
             continue;
         };
         if body.response.as_deref() == Some("False") {
@@ -1807,6 +1960,8 @@ pub fn set_omdb_api_key(key: Option<String>) {
     });
     if let Ok(mut g) = cell.lock() {
         *g = cleaned;
+    } else {
+        warn!("set_omdb_api_key mutex poisoned");
     }
 }
 
@@ -1822,7 +1977,13 @@ fn omdb_key() -> Option<String> {
         }
     }
     let cell = OMDB_KEY_RUNTIME.get_or_init(|| Mutex::new(None));
-    cell.lock().ok().and_then(|g| g.clone()).filter(|k| !k.is_empty())
+    match cell.lock() {
+        Ok(g) => g.clone().filter(|k| !k.is_empty()),
+        Err(_) => {
+            warn!("omdb key mutex poisoned");
+            None
+        }
+    }
 }
 
 static TMDB_TOKEN_RUNTIME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -1840,6 +2001,8 @@ pub fn set_tmdb_token(key: Option<String>) {
     });
     if let Ok(mut g) = cell.lock() {
         *g = cleaned;
+    } else {
+        warn!("set_tmdb_token mutex poisoned");
     }
 }
 
@@ -1855,7 +2018,13 @@ fn tmdb_token() -> Option<String> {
         }
     }
     let cell = TMDB_TOKEN_RUNTIME.get_or_init(|| Mutex::new(None));
-    cell.lock().ok().and_then(|g| g.clone()).filter(|k| !k.is_empty())
+    match cell.lock() {
+        Ok(g) => g.clone().filter(|k| !k.is_empty()),
+        Err(_) => {
+            warn!("tmdb token mutex poisoned");
+            None
+        }
+    }
 }
 
 fn tmdb_lang() -> String {
@@ -1956,17 +2125,29 @@ async fn tmdb_json(path: &str) -> Option<serde_json::Value> {
     } else {
         req.query(&[("api_key", token.as_str())])
     };
-    let resp = req.send().await.ok()?;
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(path = %path, error = %fluxplay_providers::redact_error(&e), "tmdb send");
+            return None;
+        }
+    };
     let status = resp.status();
     if status.as_u16() == 429 {
         gate.trip_429(30);
         return None;
     }
     if !status.is_success() {
-        debug!(status = %status, "tmdb");
+        warn!(path = %path, status = %status, "tmdb status");
         return None;
     }
-    resp.json().await.ok()
+    match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(path = %path, error = %fluxplay_providers::redact_error(&e), "tmdb json");
+            return None;
+        }
+    }
 }
 
 async fn tmdb_find_id(tt: &str, series: bool) -> Option<i64> {
@@ -2410,15 +2591,28 @@ async fn itunes_lookup(q: &TitleQuery, series: bool) -> Option<MetaPatch> {
         url.push_str("&year=");
         url.push_str(y);
     }
-    let resp = http().get(&url).send().await.ok()?;
+    let resp = match http().get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(title = %q.title, error = %fluxplay_providers::redact_error(&e), "itunes send");
+            return None;
+        }
+    };
     if resp.status().as_u16() == 429 {
         gate.trip_429(45);
         return None;
     }
     if !resp.status().is_success() {
+        warn!(title = %q.title, status = %resp.status(), "itunes status");
         return None;
     }
-    let body: ItunesSearchResp = resp.json().await.ok()?;
+    let body: ItunesSearchResp = match resp.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(title = %q.title, error = %fluxplay_providers::redact_error(&e), "itunes json");
+            return None;
+        }
+    };
     let results = body.results?;
     let want = q.title.to_ascii_lowercase();
     let (best_score, best) = results.into_iter().map(|r| {
@@ -2484,11 +2678,19 @@ pub fn set_pref_lang(lang: Option<String>) {
     let cell = PREF_LANG.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = cell.lock() {
         *g = lang.map(|l| l.trim().to_ascii_lowercase()).filter(|l| l.len() == 2);
+    } else {
+        warn!("set_pref_lang mutex poisoned");
     }
 }
 
 fn pref_lang() -> Option<String> {
-    PREF_LANG.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|g| g.clone())
+    match PREF_LANG.get_or_init(|| Mutex::new(None)).lock() {
+        Ok(g) => g.clone(),
+        Err(_) => {
+            warn!("pref lang mutex poisoned");
+            None
+        }
+    }
 }
 
 fn wiki_gate() -> &'static ApiGate {

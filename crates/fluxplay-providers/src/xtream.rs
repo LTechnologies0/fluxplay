@@ -777,6 +777,7 @@ impl XtreamClient {
         let mut out = Vec::with_capacity(arr.len());
         for item in arr {
             let Ok(s) = serde_json::from_value::<XcVodStream>(item) else {
+                trace!("vod dump item skipped (malformed JSON)");
                 continue;
             };
             out.push(self.vod_item(s, None));
@@ -813,6 +814,7 @@ impl XtreamClient {
         let mut out = Vec::with_capacity(arr.len());
         for item in arr {
             let Ok(s) = serde_json::from_value::<XcSeries>(item) else {
+                trace!("series dump item skipped (malformed JSON)");
                 continue;
             };
             out.push(self.series_item(s, None));
@@ -1288,7 +1290,13 @@ fn resolve_image_path(portal: &Url, raw: &str) -> Option<String> {
     raw.strip_prefix('/').and_then(|path| {
         let mut u = portal.clone();
         u.set_path("");
-        u.join(path).ok().map(|u| u.to_string())
+        match u.join(path) {
+            Ok(u) => Some(u.to_string()),
+            Err(e) => {
+                trace!(%path, error = %e, "resolve_image_path join failed");
+                None
+            }
+        }
     })
 }
 

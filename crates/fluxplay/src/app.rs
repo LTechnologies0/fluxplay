@@ -6690,8 +6690,13 @@ impl FluxPlay {
                 }
                 #[cfg(not(target_os = "android"))]
                 {
-                    let _ = open::that(&url);
-                    self.status = format!("Bande-annonce · {url}");
+                    match open::that(&url) {
+                        Ok(()) => self.status = format!("Bande-annonce · {url}"),
+                        Err(e) => {
+                            self.status = format!("Bande-annonce: {e}");
+                            tracing::warn!(%url, error = %e, "open trailer failed");
+                        }
+                    }
                 }
             }
             Message::SetExternalPlayer(id) => {
@@ -16170,6 +16175,7 @@ fn merge_xtream_vod_fields(existing: &mut VodItem, item: &VodItem) {
     take_text(&mut existing.rating, &item.rating);
     take_text(&mut existing.runtime, &item.runtime);
     take_text(&mut existing.imdb_id, &item.imdb_id);
+    take_text(&mut existing.imdb_votes, &item.imdb_votes);
     if existing.poster.is_none() {
         take_text(&mut existing.poster, &item.poster);
     }
@@ -16177,6 +16183,11 @@ fn merge_xtream_vod_fields(existing: &mut VodItem, item: &VodItem) {
     take_text(&mut existing.language, &item.language);
     take_text(&mut existing.country, &item.country);
     take_text(&mut existing.awards, &item.awards);
+    take_text(&mut existing.backdrop, &item.backdrop);
+    take_text(&mut existing.trailer, &item.trailer);
+    take_text(&mut existing.keywords, &item.keywords);
+    take_text(&mut existing.production_companies, &item.production_companies);
+    take_text(&mut existing.collection, &item.collection);
 }
 
 fn merge_xtream_series_fields(existing: &mut SeriesItem, item: &SeriesItem) {
@@ -16190,11 +16201,17 @@ fn merge_xtream_series_fields(existing: &mut SeriesItem, item: &SeriesItem) {
     take_text(&mut existing.genre, &item.genre);
     take_text(&mut existing.rating, &item.rating);
     take_text(&mut existing.imdb_id, &item.imdb_id);
+    take_text(&mut existing.imdb_votes, &item.imdb_votes);
     take_text(&mut existing.actors, &item.actors);
     take_text(&mut existing.director, &item.director);
     take_text(&mut existing.country, &item.country);
     take_text(&mut existing.runtime, &item.runtime);
     take_text(&mut existing.rated, &item.rated);
+    take_text(&mut existing.backdrop, &item.backdrop);
+    take_text(&mut existing.trailer, &item.trailer);
+    take_text(&mut existing.keywords, &item.keywords);
+    take_text(&mut existing.production_companies, &item.production_companies);
+    take_text(&mut existing.collection, &item.collection);
 }
 
 /// Sync-fallback helpers for [`FluxPlay::ingest_source_bundle`] (batch path uses SQLite progressive ingest).
