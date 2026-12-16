@@ -127,6 +127,10 @@ impl SoftPump {
                     }
                 }
             })
+            .map_err(|e| {
+                tracing::error!(error = %e, "soft-pump thread::spawn failed — soft video disabled");
+                e
+            })
             .ok();
 
         Self {
@@ -195,8 +199,14 @@ impl SoftPump {
 
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Release);
+        // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec h.join() :
+        // si le thread pump est bloqué sur mpv_t.lock() détenu par l'UI, on a
+        // un deadlock mortel. On détache le thread ; il sortira de sa boucle
+        // tout seul quand stop == true, puis terminera. Le pump garde son
+        // Arc<Mutex<LibMpv>> propre, donc le LibMpv reste valide jusqu'à ce
+        // que le pump s'arrête.
         if let Some(h) = self.join.take() {
-            let _ = h.join();
+            std::mem::forget(h); // détache le thread (il se termine tout seul)
         }
     }
 }
@@ -205,7 +215,7 @@ impl Drop for SoftPump {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(h) = self.join.take() {
-            let _ = h.join();
+            std::mem::forget(h);
         }
     }
 }

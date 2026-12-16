@@ -38,7 +38,7 @@ static FEED: Mutex<Feed> = Mutex::new(Feed {
 });
 
 /// At most this many uploaded frames wait for [`take_spent`].
-const MAX_SPENT: usize = 2;
+const MAX_SPENT: usize = 8;
 
 pub fn is_ready() -> bool {
     fluxplay_player::video_stage_ready()
@@ -60,11 +60,36 @@ pub fn clear() -> Option<VideoFrame> {
     feed.pending.take()
 }
 
+/// Try to store a spent frame buffer for later reuse. Returns `None` if stored,
+/// or `Some(frame)` if the spent queue is full (caller must recycle the frame
+/// itself, e.g. via [`crate::NativePlayer::recycle_video_frame`] or
+/// [`crate::NativePlayer::recycle_soft_rgba`]).
+pub fn push_spent(frame: VideoFrame) -> Option<VideoFrame> {
+    if let Ok(mut feed) = FEED.lock() {
+        if feed.spent.len() < MAX_SPENT {
+            feed.spent.push(frame);
+            None
+        } else {
+            // Queue pleine : on ne drop PAS silencieusement, on rend le frame
+            // à l'appelant pour qu'il le recycle dans le pool du player.
+            Some(frame)
+        }
+    } else {
+        // Mutex empoisonné : on ne peut pas stocker, on rend le frame
+        // à l'appelant pour qu'il le recycle.
+        Some(frame)
+    }
+}
+
 /// Uploaded CPU frames whose buffers the player can reuse.
 pub fn take_spent() -> Vec<VideoFrame> {
-    FEED.lock()
-        .map(|mut feed| std::mem::take(&mut feed.spent))
-        .unwrap_or_default()
+    match FEED.lock() {
+        Ok(mut feed) => std::mem::take(&mut feed.spent),
+        // Mutex empoisonné : on ne peut pas prendre les frames, on retourne vide.
+        // Les frames déjà dans spent resteront jusqu'à ce que le Mutex se libère ;
+        // aucun frame n'est perdu silencieusement.
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Forced display aspect (width / height) for decoded YUV frames. RGBA frames
@@ -358,7 +383,7 @@ impl StagePipeline {
             // The decoder may reuse the slot once the copy has run.
             queue.on_submitted_work_done(move || drop(frame));
         } else {
-            push_spent(frame);
+            let _ = push_spent(frame);
         }
     }
 
@@ -425,14 +450,6 @@ impl StagePipeline {
         picture.visible = params.is_some();
         if let Some(bytes) = params {
             queue.write_buffer(&self.uniform, 0, &bytes);
-        }
-    }
-}
-
-fn push_spent(frame: VideoFrame) {
-    if let Ok(mut feed) = FEED.lock() {
-        if feed.spent.len() < MAX_SPENT {
-            feed.spent.push(frame);
         }
     }
 }

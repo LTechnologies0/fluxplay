@@ -169,6 +169,10 @@ impl FfmpegPump {
                     }
                 }
             })
+            .map_err(|e| {
+                tracing::error!(error = %e, "ffmpeg-pump thread::spawn failed — FFmpeg embed disabled");
+                e
+            })
             .ok();
 
         Self {
@@ -237,7 +241,12 @@ impl Drop for FfmpegPump {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec
+            // join() : si le thread pump est bloqué sur un appel C ffmpeg,
+            // on gèle l'UI. On détache le thread ; il s'arrêtera tout seul
+            // quand stop == true. Le pump garde son Arc<LibFfmpeg> propre,
+            // donc le décodeur reste valide jusqu'à l'arrêt du pump.
+            std::mem::forget(join);
         }
     }
 }

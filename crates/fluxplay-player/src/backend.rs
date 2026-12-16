@@ -1023,7 +1023,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 pump.set_target(rw, rh);
                 pump.take_frame()?
             } else {
-                let mut mpv = self.lock_mpv()?;
+                // try_lock_mpv au lieu de lock_mpv : ne JAMAIS bloquer le thread UI
+                // si le SoftPump détient le mpv Mutex. On garde le dernier frame
+                // affiché plutôt que de hitcher l'interface.
+                let mut mpv = self.try_lock_mpv()?;
                 (rw, rh, mpv.render_sw_rgba(rw, rh)?)
             };
             return Some(VideoFrame {
@@ -1088,7 +1091,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 return;
             }
         }
-        let _ = buf;
+        tracing::debug!(len = buf.len(), "recycle_soft_rgba: no pool available, buffer dropped");
     }
 
     /// True when embedded backend has a newer frame than the last successful pull.
@@ -1404,22 +1407,24 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
 
         // Reap immediate crash so UI can surface the error; one retry after another pause.
         // CLI child only (desktop); libmpv embed has no child to poll.
+        // NE JAMAIS std::thread::sleep ici : on est sur le thread UI d'iced,
+        // un sommeil gèlerait toute l'interface (clics, redraws, PlayerTick).
+        // try_wait() retourne immédiatement ; un crash tardif sera détecté
+        // au prochain is_running() / playback_times().
         #[cfg(not(target_os = "android"))]
         if let Some(child) = &mut self.child {
-            let wait_ms = if looks_like_vod_container(url) { 900 } else { 450 };
-            std::thread::sleep(std::time::Duration::from_millis(wait_ms));
             if let Ok(Some(status)) = child.try_wait() {
                 self.child = None;
                 self.backend = None;
                 self.ipc_path = None;
                 warn!(%status, endpoint = %url_endpoint(url), "player exited immediately — retry once");
-                std::thread::sleep(std::time::Duration::from_millis(800));
+                // Retry immédiatement (pas de sleep bloquant) : si le lecteur
+                // est déjà mort, attempt() échouera de toute façon.
                 if let Err(e) = attempt(self, backend, url) {
                     error!(?backend, %endpoint, error = %e, "native play retry failed");
                     return Err(e);
                 }
                 if let Some(child) = &mut self.child {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
                     if let Ok(Some(status)) = child.try_wait() {
                         self.child = None;
                         self.backend = None;
@@ -1479,7 +1484,20 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         if let Some(mut child) = self.child.take() {
             debug!("NativePlayer::stop kill child");
             let _ = child.kill();
-            let _ = child.wait();
+            // Attendre jusqu'à 5 s que l'enfant se termine, sans bloquer indéfiniment.
+            // Si l'enfant ne répond pas à kill() (zombie, état défectueux), on
+            // abandonne : le système récupérera le processus orphelin.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(_) => break,
+                }
+            }
+            // Si l'enfant tourne encore, on le laisse orphelin (le système le récupère).
         }
         if had.is_some() {
             info!(?had, "NativePlayer::stop");
@@ -1707,6 +1725,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
 
     /// Audio or subtitle tracks. `None` means the player lock was busy — keep
     /// the previous list instead of painting an empty menu for one frame.
+    /// Also `None` when no native backend is available (no mpv/ffmpeg embed).
     pub fn tracks_polled(&self, kind: &str) -> Option<Vec<MediaTrack>> {
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         {
@@ -1715,7 +1734,8 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 return Some(read_mpv_tracks(&mpv, kind));
             }
         }
-        Some(Vec::new())
+        // Pas de backend natif disponible, ou lock occupé : garder l'ancien cache.
+        None
     }
 
     pub fn set_audio_track(&mut self, id: i64) -> Result<()> {
