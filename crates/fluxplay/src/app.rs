@@ -11053,7 +11053,16 @@ impl FluxPlay {
         )
     }
 
-    fn notice_layer(&self, _ui: UiTheme) -> Element<'_, Message> {
+    fn notice_layer(&self, ui: UiTheme) -> Element<'_, Message> {
+        // Precompute colors so closures own their copies (Color is Copy + 'static).
+        let ink = ui.inverse_on_surface();
+        let bg = Color::from_rgba(
+            ui.inverse_surface().r,
+            ui.inverse_surface().g,
+            ui.inverse_surface().b,
+            ui.inverse_surface().a * 0.94,
+        );
+        let border_color = ui.outline_variant();
         let mut col = Column::new().spacing(8);
         for notice in &self.notices {
             let id = notice.id;
@@ -11061,10 +11070,10 @@ impl FluxPlay {
                 row![
                     text(notice.text.clone())
                         .size(13)
-                        .color(Color::WHITE)
+                        .color(ink)
                         .width(Length::Fixed(240.0)),
                     mouse_area(
-                        container(crate::icons::icon(crate::icons::Icon::Close, 16.0, Color::WHITE))
+                        container(crate::icons::icon(crate::icons::Icon::Close, 16.0, ink))
                             .padding(4),
                     )
                     .on_press(Message::DismissNotice(id)),
@@ -11074,10 +11083,10 @@ impl FluxPlay {
             )
             .width(Length::Fixed(300.0))
             .padding(Padding::from([10, 12]))
-            .style(|_t: &Theme| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.08, 0.08, 0.1, 0.94))),
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(bg)),
                 border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.28),
+                    color: border_color,
                     width: 1.0,
                     radius: 14.0.into(),
                 },

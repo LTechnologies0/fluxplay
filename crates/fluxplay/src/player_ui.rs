@@ -83,6 +83,7 @@ pub struct PlayerChrome<'a> {
 }
 
 pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
+    let ui = p.ui;
     let stage = stage_panel(&p);
     let live = p.session.is_live();
     let alpha = p.chrome_alpha.clamp(0.0, 1.0);
@@ -96,11 +97,9 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
             soft_chip(p.ui, "VOD")
         };
         // Over video the header is always a dark scrim with light ink, whatever the
-        // app theme (the inverse surface was a light-grey slab in dark mode).
-        let mut title_ink = Color::WHITE;
-        title_ink.a *= alpha;
-        let mut meta_ink = Color::WHITE;
-        meta_ink.a *= alpha * 0.72;
+        // app theme.
+        let title_ink = color_alpha(ui.inverse_on_surface(), alpha);
+        let meta_ink = color_alpha(ui.inverse_on_surface(), alpha * 0.72);
         let title_block = column![
             text(truncate(p.title, 64))
                 .size(TYPE_TITLE_M)
@@ -137,7 +136,7 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
         .width(Fill)
         .style(move |_t: &Theme| container::Style {
             background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.62 * alpha))),
-            text_color: Some(Color::WHITE),
+            text_color: Some(ui.inverse_on_surface()),
             ..Default::default()
         });
 
@@ -241,14 +240,14 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
     // Above the video and the bar. The old slot sat in a column that collapsed,
     // so the control was detected in the log and never drawn.
     let picture: Element<'_, Message> = match p.session.skip_prompt() {
-        Some(label) => stack![picture, skip_pill(label, interactive, p.safe)]
+        Some(label) => stack![picture, skip_pill(label, interactive, p.safe, p.ui)]
             .width(Fill)
             .height(Fill)
             .into(),
         None => picture.into(),
     };
     if p.exit_ask {
-        stack![picture, exit_dialog()]
+        stack![picture, exit_dialog(ui)]
             .width(Fill)
             .height(Fill)
             .into()
@@ -258,24 +257,29 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
 }
 
 /// Title-bar close: the window stays open until the viewer picks.
-fn exit_dialog() -> Element<'static, Message> {
+fn exit_dialog(ui: UiTheme) -> Element<'static, Message> {
+    // Precompute colors; Color is Copy, so closures below own their copies via `move`.
+    let scrim_color = ui.scrim_heavy();
+    let text_color = ui.inverse_on_surface();
+    let card_bg_color = color_alpha(ui.primary_container(), 0.12);
+    let card_bg = color_alpha(ui.inverse_surface(), 0.96);
     let scrim = mouse_area(
         container(Space::new().width(Fill).height(Fill))
             .width(Fill)
             .height(Fill)
-            .style(|_t: &Theme| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.55))),
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(scrim_color)),
                 ..Default::default()
             }),
     )
     .on_press(Message::PlayerDismissExit);
-    let choice = |label: &'static str, msg: Message| -> Element<'static, Message> {
+    let choice = move |label: &'static str, msg: Message| -> Element<'static, Message> {
         mouse_area(
-            container(text(label).size(15).color(Color::WHITE))
+            container(text(label).size(15).color(text_color))
                 .padding(Padding::from([12, 16]))
                 .width(Fill)
-                .style(|_t: &Theme| container::Style {
-                    background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.12))),
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(card_bg_color)),
                     border: Border {
                         radius: 12.0.into(),
                         ..Default::default()
@@ -288,10 +292,10 @@ fn exit_dialog() -> Element<'static, Message> {
     };
     let card = container(
         column![
-            text("Fermer").size(20).color(Color::WHITE),
+            text("Fermer").size(20).color(text_color),
             text("Fermer seulement le lecteur, ou quitter FluxPlay ?")
                 .size(14)
-                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                .color(color_alpha(text_color, 0.78)),
             choice("Fermer le lecteur", Message::ClosePlayerWindow),
             choice("Quitter FluxPlay", Message::PlayerQuitApp),
             choice("Annuler", Message::PlayerDismissExit),
@@ -300,8 +304,8 @@ fn exit_dialog() -> Element<'static, Message> {
         .width(Length::Fixed(320.0)),
     )
     .padding(18)
-    .style(|_t: &Theme| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.09, 0.09, 0.11, 0.96))),
+    .style(move |_t: &Theme| container::Style {
+        background: Some(Background::Color(card_bg)),
         border: Border {
             radius: 16.0.into(),
             ..Default::default()
@@ -323,8 +327,8 @@ fn exit_dialog() -> Element<'static, Message> {
 
 /// Bottom-right pill, drawn above the video. Sits clear of the dock while
 /// the bar is open, and stays on screen after the bar hides.
-fn skip_pill<'a>(label: &'static str, chrome_visible: bool, safe: Padding) -> Element<'a, Message> {
-    let skip = button(text(label).size(16).color(Color::WHITE))
+fn skip_pill<'a>(label: &'static str, chrome_visible: bool, safe: Padding, ui: UiTheme) -> Element<'a, Message> {
+    let skip = button(text(label).size(16).color(ui.inverse_on_surface()))
         .on_press(Message::SkipGeneric)
         .padding(Padding {
             top: 12.0,
@@ -332,18 +336,13 @@ fn skip_pill<'a>(label: &'static str, chrome_visible: bool, safe: Padding) -> El
             bottom: 12.0,
             left: 20.0,
         })
-        .style(|_t: &Theme, status| {
+        .style(move |_t: &Theme, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: Some(Background::Color(Color::from_rgba(
-                    0.04,
-                    0.04,
-                    0.05,
-                    if hot { 0.96 } else { 0.88 },
-                ))),
-                text_color: Color::WHITE,
+                background: Some(Background::Color(ui.primary_container())),
+                text_color: ui.on_primary_container(),
                 border: Border {
-                    color: Color::WHITE,
+                    color: ui.outline_variant(),
                     width: 1.5,
                     radius: RADIUS_FULL.into(),
                 },
@@ -445,6 +444,7 @@ fn soft_image<'a>(frame: &'a Handle) -> Element<'a, Message> {
 /// before the decoder starts). The loader card is only there when no poster
 /// has arrived. The bar and the menus are unchanged.
 fn waiting_stage<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
+    let ui = p.ui;
     let Some(handle) = p.art else {
         return container(video_loader(p))
             .width(Fill)
@@ -458,7 +458,7 @@ fn waiting_stage<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
             .width(Fill)
             .height(Fill)
             .content_fit(iced::ContentFit::Contain),
-        container(text("Chargement vidéo…").size(TYPE_LABEL_L).color(Color::WHITE))
+        container(text("Chargement vidéo…").size(TYPE_LABEL_L).color(ui.inverse_on_surface()))
             .width(Fill)
             .height(Fill)
             .align_y(Alignment::End)
@@ -617,6 +617,23 @@ fn stage_panel<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
         .into()
 }
 
+/// Background color for the floating control dock, derived from the theme.
+fn dock_fill(ui: UiTheme, alpha: f32) -> Color {
+    // Dark scrim over the video, themed via the inverse surface; alpha scales
+    // with chrome visibility so the dock fades out gracefully.
+    let base = if ui.day {
+        Color::from_rgb8(0x1A, 0x1C, 0x22)
+    } else {
+        Color::from_rgb8(0x05, 0x08, 0x0E)
+    };
+    color_alpha(base, 0.72 * alpha)
+}
+
+/// Apply an alpha multiplier to a color (iced::Color has no alpha_mul).
+fn color_alpha(c: Color, a: f32) -> Color {
+    Color::from_rgba(c.r, c.g, c.b, c.a * a)
+}
+
 /// Floating vibrant toolbar + seek S (M3 Expressive hero).
 fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Message> {
     let ui = p.ui;
@@ -751,7 +768,7 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
                 slider(0.0..=1.0, vol, Message::VolumeChanged).on_release(Message::VolumeReleased)
                     .step(0.01_f32)
                     .height(32.0)
-                    .style(dock_slider_style),
+                    .style(move |theme, status| dock_slider_style(ui, theme, status)),
             )
             .width(Fill)
             .into()
@@ -802,7 +819,7 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
         .height(Length::Shrink)
         .style(move |_t: &Theme| {
             container::Style {
-                background: Some(Background::Color(dock_fill(alpha))),
+                background: Some(Background::Color(dock_fill(ui, alpha))),
                 border: Border {
                     color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
                     width: 1.0,
@@ -837,7 +854,7 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
                 .step(0.01_f32)
                 .width(Length::Fixed(84.0))
                 .height(20.0)
-                .style(dock_slider_style),
+                .style(move |theme, status| dock_slider_style(ui, theme, status)),
         )
         .width(Length::Fixed(84.0))
         .into()
@@ -876,7 +893,7 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
     let center_cluster = row![
         toolbar_svg(ui, Icon::SkipPrevious, Message::PlaylistPrev, true, false),
         toolbar_svg(ui, Icon::Replay10, Message::SeekRel(-10), can_seek_rel, false),
-        yt_glyph(play_glyph, Message::TogglePause, pause_enabled),
+        yt_glyph(play_glyph, Message::TogglePause, pause_enabled, p.ui),
         toolbar_svg(ui, Icon::Forward10, Message::SeekRel(10), can_seek_rel, false),
         toolbar_svg(ui, Icon::SkipNext, Message::PlaylistNext, true, false),
     ]
@@ -1005,12 +1022,12 @@ fn clock(secs: f64) -> String {
     }
 }
 
-fn dock_slider_style(theme: &Theme, status: slider::Status) -> slider::Style {
+fn dock_slider_style(ui: UiTheme, theme: &Theme, status: slider::Status) -> slider::Style {
     let mut st = slider::default(theme, status);
-    st.rail.backgrounds.0 = Background::Color(Color::from_rgba(0.96, 0.97, 0.98, 0.95));
-    st.rail.backgrounds.1 = Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.22));
+    st.rail.backgrounds.0 = Background::Color(ui.surface_container_highest());
+    st.rail.backgrounds.1 = Background::Color(color_alpha(ui.on_primary_container(), 0.22));
     st.rail.width = 3.0;
-    st.handle.background = Background::Color(Color::from_rgb8(0xF4, 0xF5, 0xF7));
+    st.handle.background = Background::Color(ui.on_primary_container());
     st.handle.border_color = Color::TRANSPARENT;
     st.handle.border_width = 0.0;
     st.handle.shape = slider::HandleShape::Circle { radius: 5.0 };
@@ -1636,8 +1653,12 @@ fn icon_btn(
 
 /// White YouTube-style glyph, no disc behind the play button.
 #[cfg(not(target_os = "android"))]
-fn yt_glyph(kind: Icon, msg: Message, enabled: bool) -> Element<'static, Message> {
-    let ink = Color::from_rgba(1.0, 1.0, 1.0, if enabled { 1.0 } else { 0.35 });
+fn yt_glyph(kind: Icon, msg: Message, enabled: bool, ui: UiTheme) -> Element<'static, Message> {
+    let ink = if enabled {
+        ui.on_primary_container()
+    } else {
+        ui.ink_muted()
+    };
     let body = container(icons::icon(kind, 30.0, ink)).padding(Padding::from([4, 6]));
     if enabled {
         mouse_area(body).on_press(msg).into()
@@ -1648,20 +1669,24 @@ fn yt_glyph(kind: Icon, msg: Message, enabled: bool) -> Element<'static, Message
 
 /// Icon button on vibrant floating toolbar (`onPrimaryContainer`).
 fn toolbar_svg(
-    _ui: UiTheme,
+    ui: UiTheme,
     kind: Icon,
     msg: Message,
     enabled: bool,
     active: bool,
 ) -> Element<'static, Message> {
-    let ink = Color::from_rgba(0.96, 0.96, 0.97, if enabled { 0.94 } else { 0.32 });
+    let ink = if enabled {
+        ui.on_primary_container()
+    } else {
+        ui.ink_muted()
+    };
     let radius = if active {
         RADIUS_LG.into()
     } else {
         RADIUS_FULL.into()
     };
     let bg = if active {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.16)
+        ui.primary_container()
     } else {
         Color::TRANSPARENT
     };

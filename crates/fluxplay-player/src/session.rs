@@ -3,6 +3,7 @@ use fluxplay_core::models::ContentKind;
 use fluxplay_core::Channel;
 use fluxplay_core::Stopwatch;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::backend::{BackendId, MediaTrack, NativePlayer, PlayOptions, VideoRect};
@@ -1677,6 +1678,10 @@ fn looks_like_opening(title: &str) -> bool {
     OPEN.iter().any(|k| t.contains(k)) || t.trim() == "op"
 }
 
+thread_local! {
+    static GRID_BUF: RefCell<Vec<f32>> = RefCell::new(Vec::new());
+}
+
 fn sample_luma_grid(w: u32, h: u32, pitch: u32, rgba: &[u8]) -> Vec<f32> {
     if w < 16 || h < 16 || pitch < w.saturating_mul(4) {
         return Vec::new();
@@ -1687,23 +1692,30 @@ fn sample_luma_grid(w: u32, h: u32, pitch: u32, rgba: &[u8]) -> Vec<f32> {
     let x1 = w.saturating_sub(x0).max(x0 + 1);
     let y0 = h / 5;
     let y1 = h.saturating_sub(y0).max(y0 + 1);
-    let mut grid = Vec::with_capacity((NX * NY) as usize);
-    for iy in 0..NY {
-        let y = y0 + (y1 - y0) * iy / NY;
-        let row = y as usize * pitch as usize;
-        for ix in 0..NX {
-            let x = x0 + (x1 - x0) * ix / NX;
-            let off = row + x as usize * 4;
-            if off + 2 >= rgba.len() {
-                grid.push(0.0);
-                continue;
-            }
-            let r = rgba[off] as f32;
-            let g = rgba[off + 1] as f32;
-            let b = rgba[off + 2] as f32;
-            grid.push((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0);
+    let grid = GRID_BUF.with(|cell| {
+        let mut b = cell.borrow_mut();
+        b.clear();
+        if b.capacity() < (NX * NY) as usize {
+            b.reserve((NX * NY) as usize);
         }
-    }
+        for iy in 0..NY {
+            let y = y0 + (y1 - y0) * iy / NY;
+            let row = y as usize * pitch as usize;
+            for ix in 0..NX {
+                let x = x0 + (x1 - x0) * ix / NX;
+                let off = row + x as usize * 4;
+                if off + 2 >= rgba.len() {
+                    b.push(0.0);
+                    continue;
+                }
+                let r = rgba[off] as f32;
+                let g = rgba[off + 1] as f32;
+                let b2 = rgba[off + 2] as f32;
+                b.push((0.2126 * r + 0.7152 * g + 0.0722 * b2) / 255.0);
+            }
+        }
+        b.clone()
+    });
     grid
 }
 

@@ -162,7 +162,14 @@ impl FfmpegPump {
                             gen = gen.wrapping_add(1);
                             produced_t.store(gen, Ordering::Release);
                             if let Ok(mut slot) = latest_t.lock() {
-                                slot.replace(Slot { frame, gen });
+                                if let Some(old) = slot.replace(Slot { frame, gen }) {
+                                    if let FrameData::Cpu(buf) = old.frame.data {
+                                        let _ = recycled_t
+                                            .lock()
+                                            .ok()
+                                            .and_then(|mut r| r.get_or_insert(buf));
+                                    }
+                                }
                             }
                         }
                         None => thread::sleep(Duration::from_millis(1)),

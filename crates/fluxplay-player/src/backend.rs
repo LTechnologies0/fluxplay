@@ -803,11 +803,11 @@ impl NativePlayer {
         self.backend.map(|b| b.label()).unwrap_or("—")
     }
 
-    /// Retained screenshot fallback, capped at ~1080p: a full 4K RGBA frame is ~33 MB
+    /// Retained screenshot fallback, capped at ~720p: a full 4K RGBA frame is ~33 MB
 /// held for the whole session for an occasional PNG capture — nearest-neighbor
 /// downscale keeps the fallback cheap (quality is irrelevant for a fallback).
 fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
-    const MAX_EDGE: u32 = 1920;
+    const MAX_EDGE: u32 = 720;
     if w <= MAX_EDGE && h <= MAX_EDGE {
         return (w, h, Arc::from(pixels));
     }

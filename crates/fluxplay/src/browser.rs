@@ -2378,14 +2378,15 @@ pub fn accent_suffix<'a>(ui: UiTheme) -> Element<'a, Message> {
         text(ui.accent_label())
             .size(13)
             .color(ui.on_surface_variant()),
-        color_dot(ui.primary(), 14.0),
+        color_dot(ui, ui.primary(), 14.0),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center)
     .into()
 }
 
-fn color_dot(sample: Color, side: f32) -> Element<'static, Message> {
+fn color_dot(ui: UiTheme, sample: Color, side: f32) -> Element<'static, Message> {
+    let border = ui.outline_variant();
     container(Space::new().width(side).height(side))
         .width(Length::Fixed(side))
         .height(Length::Fixed(side))
@@ -2393,7 +2394,7 @@ fn color_dot(sample: Color, side: f32) -> Element<'static, Message> {
             background: Some(Background::Color(sample)),
             border: Border {
                 radius: RADIUS_FULL.into(),
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                color: border,
                 width: 1.0,
             },
             ..Default::default()
@@ -2489,6 +2490,7 @@ pub fn accent_menu<'a>(
                                 .color(if active { ui.ink() } else { ui.on_surface_variant() })
                                 .width(Fill),
                             color_dot(
+                                ui,
                                 ui.custom
                                     .map(|[r, g, b]| Color::from_rgb8(r, g, b))
                                     .unwrap_or(ui.primary()),
@@ -2537,7 +2539,7 @@ pub fn accent_menu<'a>(
                                 .size(15)
                                 .color(if active { ui.ink() } else { ui.on_surface_variant() })
                                 .width(Fill),
-                            color_dot(swatch, 16.0),
+                            color_dot(ui, swatch, 16.0),
                         ]
                         .align_y(Alignment::Center)
                         .padding(Padding::from([8, 12]))
@@ -2721,7 +2723,7 @@ fn accent_picker<'a>(ui: UiTheme, cursor: (f32, f32)) -> Element<'a, Message> {
         .style(move |_t: &Theme| container::Style {
             background: Some(Background::Color(Color::TRANSPARENT)),
             border: Border {
-                color: Color::WHITE,
+                color: ui.on_surface(),
                 width: 2.0,
                 radius: RADIUS_FULL.into(),
             },
@@ -2903,7 +2905,7 @@ pub fn people_block<'a>(
         chips.push(mouse_area(card).on_press(Message::OpenActor(name)).into());
     }
     column![
-        section_heading(heading),
+        section_heading(ui, heading),
         container(Row::with_children(chips).spacing(SPACE_SM).wrap())
             .width(Fill)
             .align_x(Alignment::Center),
@@ -3099,16 +3101,20 @@ pub fn episode_card<'a>(
             .into()
     };
     let art: Element<'a, Message> = if hovered {
-        let mark = container(crate::icons::icon(crate::icons::Icon::Play, 22.0, Color::WHITE))
+        let on_surface = ui.inverse_on_surface();
+        let surface = ui.inverse_surface();
+        let mark_bg = Color::from_rgba(surface.r, surface.g, surface.b, surface.a * 0.55);
+        let mark_border = Color::from_rgba(on_surface.r, on_surface.g, on_surface.b, on_surface.a * 0.85);
+        let mark = container(crate::icons::icon(crate::icons::Icon::Play, 22.0, on_surface))
             .width(Length::Fixed(40.0))
             .height(Length::Fixed(40.0))
             .center_x(Length::Fixed(40.0))
             .center_y(Length::Fixed(40.0))
-            .style(|_t: &Theme| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.55))),
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(mark_bg)),
                 border: Border {
                     radius: RADIUS_FULL.into(),
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.85),
+                    color: mark_border,
                     width: 1.0,
                 },
                 ..Default::default()
@@ -3581,7 +3587,7 @@ pub fn media_detail_page<'a>(
         let mut page = Column::new().spacing(SPACE_MD).width(Fill);
         page = page.push(back);
         page = page.push(body.padding(Padding::from([0, 4])).width(Fill));
-        page = page.push(section_heading("Épisodes"));
+        page = page.push(section_heading(ui, "Épisodes"));
         if let Some(picker) = season_picker {
             page = page.push(picker);
         }
@@ -3607,15 +3613,15 @@ pub fn media_detail_page<'a>(
     pane(ui, Length::Fill, page)
 }
 
-fn section_heading<'a>(heading: &str) -> Element<'a, Message> {
-    container(text(heading.to_string()).size(20))
+fn section_heading<'a>(ui: UiTheme, heading: &str) -> Element<'a, Message> {
+    container(text(heading.to_string()).size(20).color(ui.on_surface()))
         .center_x(Fill)
         .into()
 }
 
 fn section_block<'a>(ui: UiTheme, heading: &str, body: &str) -> Element<'a, Message> {
     column![
-        section_heading(heading),
+        section_heading(ui, heading),
         text(body.to_string()).size(16).color(ui.ink_muted()),
     ]
     .spacing(SPACE_XS)
@@ -3650,7 +3656,7 @@ fn actor_block<'a>(ui: UiTheme, actors: &str) -> Element<'a, Message> {
         );
     }
     column![
-        section_heading("Acteurs"),
+        section_heading(ui, "Acteurs"),
         Row::with_children(chips).spacing(SPACE_SM).wrap(),
     ]
     .spacing(SPACE_SM)
@@ -3715,7 +3721,7 @@ pub fn actor_page<'a>(
                 .center_x(Fill),
         );
     }
-    body = body.push(section_heading("Autres apparitions"));
+    body = body.push(section_heading(ui, "Autres apparitions"));
     let credits = card.map(|c| c.credits.as_slice()).unwrap_or(&[]);
     if credits.is_empty() && !loading {
         body = body.push(
