@@ -99,6 +99,7 @@ impl GpuTopology {
 
 /// Build topology from an ordered list (best discrete first preferred for decode).
 /// Called by the Linux `lspci` probe and unit tests; Android uses `GpuTopology::single`.
+#[allow(dead_code)]
 #[cfg(any(test, not(target_os = "android")))]
 pub fn topology_from_devices(mut devices: Vec<GpuDevice>) -> GpuTopology {
     if devices.is_empty() {

@@ -924,18 +924,16 @@ impl NativePlayer {
         };
     }
     #[allow(dead_code)]
-    #[allow(clippy::bool_comparison)]
     fn using_ffplay_cli(&self) -> bool {
-        if self.backend != Some(BackendId::Ffmpeg) || self.child.is_none() {
-            return false;
-        }
         #[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]
         {
-            self.libffmpeg.is_none()
+            self.backend == Some(BackendId::Ffmpeg)
+                && self.child.is_some()
+                && self.libffmpeg.is_none()
         }
         #[cfg(not(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg)))]
         {
-            true
+            self.backend == Some(BackendId::Ffmpeg) && self.child.is_some()
         }
     }
 
