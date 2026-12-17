@@ -563,6 +563,7 @@ fn relay_loop(state: Arc<Shared>, bin: PathBuf, url: String, gen: u64) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     produced = true;
+                    // Copier seulement les octets lus (pas toute la capacité).
                     let chunk: Arc<Vec<u8>> = Arc::new(buf[..n].to_vec());
                     fanout(&state.clients, &chunk);
                     if let Ok(tiers) = state.tiers.lock() {

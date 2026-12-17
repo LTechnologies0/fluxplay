@@ -43,8 +43,8 @@ const MAX_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 #[allow(dead_code)]
 const STALL_TIMEOUT: Duration = Duration::from_secs(45);
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
-/// Fewer, larger writes: one `spawn_blocking` per MiB instead of per 16 KiB chunk.
-const WRITE_BUFFER: usize = 1024 * 1024;
+/// Fewer, larger writes: one `spawn_blocking` per 512 KiB instead of per 16 KiB chunk.
+const WRITE_BUFFER: usize = 512 * 1024;
 /// An attempt that moved at least this much resets the retry budget.
 const PROGRESS_RESETS_RETRIES: u64 = 1024 * 1024;
 /// A `.part` without sidecar touched this recently may still be written by

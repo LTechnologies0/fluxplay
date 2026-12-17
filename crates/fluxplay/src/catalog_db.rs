@@ -128,7 +128,7 @@ impl CatalogDb {
         let _ = std::fs::create_dir_all(crate::storage::profile_images_dir(source_id));
         let conn = Connection::open(&path)?;
         // Small page cache, no mmap of the whole file. Rows are read by query, not mapped in.
-        let _ = conn.pragma_update(None, "cache_size", -2048i64);
+        let _ = conn.pragma_update(None, "cache_size", -1024i64);
         let _ = conn.pragma_update(None, "mmap_size", 0i64);
         migrate_schema(&conn)?;
         self.conns.insert(source_id, conn);
