@@ -105,8 +105,8 @@ impl BrowseIndex {
         let start = start.min(end);
         match self {
             Self::Empty => Vec::new(),
-            Self::Identity { .. } => (start..end).collect(),
-            Self::Mapped(v) => v[start..end].to_vec(),
+            Self::Identity { .. } => Vec::from_iter(start..end),
+            Self::Mapped(v) => Vec::from_iter(v[start..end].iter().copied()),
         }
     }
 }

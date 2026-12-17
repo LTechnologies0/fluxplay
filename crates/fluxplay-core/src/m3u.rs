@@ -1,5 +1,6 @@
 //! M3U / M3U Plus / M3U8 playlist parser (IPTV `#EXTINF` dialect).
 
+use std::collections::HashSet;
 use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
@@ -125,10 +126,12 @@ pub fn parse_m3u(body: &str, source_id: Option<Uuid>) -> Result<PlaylistBundle> 
 
     // Live categories are the distinct group titles, scoped to this
     // playlist: two panels can both carry a « Sport » group.
+    // Use a HashSet for O(n) dedup instead of O(n²) linear scan.
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut categories: Vec<Category> = Vec::new();
     for ch in &channels {
         if let Some(g) = &ch.group {
-            if !categories.iter().any(|c| &c.name == g) {
+            if seen.insert(g.as_str()) {
                 categories.push(Category {
                     id: g.clone(),
                     name: g.clone(),
