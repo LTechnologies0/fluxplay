@@ -224,11 +224,11 @@ struct FluxFfmpegPlayer {
         double pts;
         int gen;
         int want_w, want_h;
-    } jobs[8];
+    } jobs[4];
     int job_r;
     int job_n;
     pthread_cond_t job_cv;
-    pthread_t scale_threads[8];
+    pthread_t scale_threads[4];
     int nscale;
     int scale_started;
     /* Present cadence (monitor refresh). Decode thread drops extras; UI never waits. */
@@ -2234,12 +2234,12 @@ static void *decode_thread(void *arg) {
         if ((int)i != vindex && (int)i != aindex) fmt->streams[i]->discard = AVDISCARD_ALL;
     }
     {
-        /* VOD: up to a minute ahead (ExoPlayer maxBuffer 50 s, mpv readahead).
-         * Live cannot run ahead of the broadcast; keep latency bounded. */
+        /* VOD: up to ~30s ahead (mpv readahead default). Live keeps latency bounded.
+         * Reducing pq_max_bytes cuts RAM at the cost of less read-ahead on slow links. */
 #ifdef __ANDROID__
-        size_t max_mb = 96;
+        size_t max_mb = 64;
 #else
-        size_t max_mb = 256;
+        size_t max_mb = 96;
 #endif
         const char *env = getenv("FLUXPLAY_READAHEAD_MB");
         if (env && atoi(env) >= 8 && atoi(env) <= 4096) max_mb = (size_t)atoi(env);
@@ -2248,7 +2248,7 @@ static void *decode_thread(void *arg) {
         p->vindex = vindex;
         p->aindex = aindex;
         p->pq_max_bytes = (p->low_latency ? 32 : max_mb) * 1024 * 1024;
-        p->pq_max_secs = p->low_latency ? 10.0 : 60.0;
+        p->pq_max_secs = p->low_latency ? 10.0 : 30.0;
         pthread_mutex_unlock(&p->mu);
         if (pthread_create(&p->demux_thread, NULL, demux_thread, p) != 0) {
             fprintf(stderr, "flux_ffmpeg: demux thread failed\n");
@@ -2299,7 +2299,7 @@ static void *decode_thread(void *arg) {
                 while (p->job_n > 0) {
                     AVFrame *f = p->jobs[p->job_r].frame;
                     p->jobs[p->job_r].frame = NULL;
-                    p->job_r = (p->job_r + 1) % 8;
+                    p->job_r = (p->job_r + 1) % 4;
                     p->job_n--;
                     if (f) av_frame_free(&f);
                 }

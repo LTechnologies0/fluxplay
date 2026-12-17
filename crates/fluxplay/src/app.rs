@@ -396,16 +396,16 @@ struct FluxPlay {
     video_frame: Option<ImageHandle>,
     /// Pins GPU atlas memory so the displayed frame never async-flickers.
     video_allocation: Option<ImageAllocation>,
-    /// Previous atlas entries kept behind so iced never paints a freed/reset texture.
-    /// Depth matches the 5 worker video atlases (on-screen + present queue + upload).
+    /// Previous atlas entry kept behind so iced never paints a freed/reset texture.
+    /// Single hold (was two) to halve pinned GPU memory during upload.
     video_allocation_hold: Option<ImageAllocation>,
-    video_allocation_hold1: Option<ImageAllocation>,
     video_frame_wh: (u32, u32),
     /// One in-flight `image::allocate` — drop intermediate soft frames.
     video_upload_busy: bool,
     /// Bumped on Stop/close so late `VideoFrameAllocated` cannot resurrect a cleared stage.
     video_upload_gen: u64,
     /// Latest soft frame waiting while GPU upload is in flight (at most one).
+    /// Capped at 1080p-equivalent to bound worst-case RAM (~3 MB instead of ~33 MB for 4K).
     video_pending: Option<(u32, u32, Vec<u8>, u64)>,
     /// The GPU video stage (shader, desktop wgpu) shows a frame of this playback.
     stage_picture: bool,
@@ -1296,7 +1296,6 @@ impl FluxPlay {
             video_frame: None,
             video_allocation: None,
             video_allocation_hold: None,
-            video_allocation_hold1: None,
             video_frame_wh: (0, 0),
             video_upload_busy: false,
             video_upload_gen: 0,
@@ -2339,7 +2338,6 @@ impl FluxPlay {
             self.video_frame = None;
             self.video_allocation = None;
             self.video_allocation_hold = None;
-            self.video_allocation_hold1 = None;
             self.video_frame_wh = (0, 0);
             self.clear_stage_picture();
             // Soft RGBA used the shared GPU image cache — bump poster handles (new iced
@@ -2441,7 +2439,6 @@ impl FluxPlay {
             self.video_frame = None;
             self.video_allocation = None;
             self.video_allocation_hold = None;
-            self.video_allocation_hold1 = None;
         }
     }
 
@@ -2901,7 +2898,6 @@ impl FluxPlay {
                     self.video_frame = None;
                     self.video_allocation = None;
                     self.video_allocation_hold = None;
-                    self.video_allocation_hold1 = None;
                     self.video_frame_wh = (0, 0);
                     self.invalidate_soft_stage(true);
                     self.player_fullscreen = false;
@@ -4913,7 +4909,6 @@ impl FluxPlay {
                         self.video_frame = None;
                         self.video_allocation = None;
                         self.video_allocation_hold = None;
-                        self.video_allocation_hold1 = None;
                         self.video_frame_wh = (0, 0);
                         crate::android_bridge::stabilize_android_session();
                         self.maintain_android_surface_session(true);
@@ -5115,9 +5110,8 @@ impl FluxPlay {
                     Ok(allocation) => {
                         self.video_frame_wh = (w, h);
                         self.video_frame = Some(allocation.handle().clone());
-                        // Keep prior GPU textures so a slow draw cannot sample a
+                        // Keep prior GPU texture so a slow draw cannot sample a
                         // worker atlas that was already reset for a newer frame.
-                        self.video_allocation_hold1 = self.video_allocation_hold.take();
                         self.video_allocation_hold = self.video_allocation.take();
                         self.video_allocation = Some(allocation);
                     }
@@ -5896,7 +5890,7 @@ impl FluxPlay {
                         self.translations.insert(src, dst);
                     }
                 }
-                if self.translations.len() > 4000 {
+                if self.translations.len() > 2000 {
                     self.translations.clear();
                     return self.translate_open_detail_task();
                 }
