@@ -3294,7 +3294,7 @@ fn ipc_socket_path() -> PathBuf {
     #[cfg(windows)]
     {
         // mpv on Windows uses named pipes: \\.\pipe\name
-        return PathBuf::from(format!(r"\\.\pipe\fluxplay-mpv-{ts}-{n}"));
+        PathBuf::from(format!(r"\\.\pipe\fluxplay-mpv-{ts}-{n}"))
     }
     #[cfg(not(windows))]
     {
