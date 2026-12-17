@@ -13,11 +13,11 @@ mod ffmpeg_ffi;
 mod ffmpeg_pump;
 #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
 mod mpv_ffi;
-#[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
-mod soft_pump;
 mod native_log;
 mod platform;
 mod session;
+#[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
+mod soft_pump;
 mod video_frame;
 
 use fluxplay_core::protocol::{DeliveryKind, StreamScheme, StreamUrl};
@@ -34,23 +34,22 @@ pub use backend::{
     PlayerEvent, VideoRect,
 };
 pub use external::{
-    detect_external_players, launch_external, pick_external_player, ExternalLaunch,
-    ExternalPlayer,
+    detect_external_players, launch_external, pick_external_player, ExternalLaunch, ExternalPlayer,
 };
 pub use native_log::{
     ffmpeg_av_log_level, log_native_verbosity_banner, mpv_msg_level, mpv_verbose_log_path,
     verbose_master,
 };
 pub use platform::{target_profile, Platform, TargetProfile};
-pub use video_frame::{
-    install_video_stage, video_stage_ready, yuv_to_rgb_coeffs, ColorMatrix, FrameData, GpuFrame,
-    GpuStage, PixelLayout, VideoFrame,
-};
-#[cfg(unix)]
-pub use video_frame::ExportedSlots;
 pub use session::{
     AspectMode, AudioChannelMode, Bookmark, DeinterlaceMode, EqPreset, PlaybackState,
     StreamSession, UpscaleMode,
+};
+#[cfg(unix)]
+pub use video_frame::ExportedSlots;
+pub use video_frame::{
+    install_video_stage, video_stage_ready, yuv_to_rgb_coeffs, ColorMatrix, FrameData, GpuFrame,
+    GpuStage, PixelLayout, VideoFrame,
 };
 
 #[derive(Debug, Error)]
@@ -142,7 +141,10 @@ pub(crate) fn is_downloaded_file(url: &str) -> bool {
     if root.trim().is_empty() {
         return false;
     }
-    match (std::fs::canonicalize(&path), std::fs::canonicalize(root.trim())) {
+    match (
+        std::fs::canonicalize(&path),
+        std::fs::canonicalize(root.trim()),
+    ) {
         (Ok(p), Ok(r)) => p.is_file() && p.starts_with(&r),
         _ => false,
     }
@@ -273,7 +275,11 @@ pub fn support_matrix() -> Vec<ProtocolSupport> {
             notes: "Local media".into(),
         },
     ];
-    trace!(entries = matrix.len(), native_decode = native, "support_matrix");
+    trace!(
+        entries = matrix.len(),
+        native_decode = native,
+        "support_matrix"
+    );
     matrix
 }
 
@@ -372,7 +378,13 @@ pub async fn probe_hls_manifest(url: &str) -> Result<HlsProbe> {
             .build()
             .expect("hls probe client")
     });
-    let text = client.get(url).send().await?.error_for_status()?.text().await?;
+    let text = client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
     let is_master = text.contains("#EXT-X-STREAM-INF");
     let variants = text
         .lines()

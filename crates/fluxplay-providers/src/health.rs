@@ -22,7 +22,11 @@ pub struct PortalHealth {
 }
 
 /// Quick health scan for an Xtream portal (Smarters-compatible).
-pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -> Result<PortalHealth> {
+pub async fn check_xtream_portal(
+    portal: &str,
+    username: &str,
+    password: &str,
+) -> Result<PortalHealth> {
     let _prof = Stopwatch::start("check_xtream_portal");
     let mut notes = Vec::new();
     let client = http_client()?;
@@ -42,7 +46,8 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
         };
         {
             let mut q = u.query_pairs_mut();
-            q.append_pair("username", username).append_pair("password", password);
+            q.append_pair("username", username)
+                .append_pair("password", password);
             for (k, v) in extra {
                 q.append_pair(k, v);
             }
@@ -79,14 +84,11 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
     }
     let auth: serde_json::Value = auth_resp.json().await?;
     let ui = auth.get("user_info").cloned().unwrap_or_default();
-    let auth_ok = ui
-        .get("auth")
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_i64().map(|i| i as u64))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        })
-        == Some(1);
+    let auth_ok = ui.get("auth").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_i64().map(|i| i as u64))
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    }) == Some(1);
     let status = ui
         .get("status")
         .and_then(|v| v.as_str())
@@ -94,11 +96,19 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
         .to_string();
     let active_cons = ui
         .get("active_cons")
-        .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| v.as_u64())
+        })
         .unwrap_or(0) as u32;
     let max_connections = ui
         .get("max_connections")
-        .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| v.as_u64())
+        })
         .unwrap_or(0) as u32;
 
     if !auth_ok {
@@ -176,7 +186,10 @@ pub async fn check_xtream_portal(portal: &str, username: &str, password: &str) -
                 })
                 .take(4)
                 .collect();
-            debug!(categories = cat_ids.len(), "probing live streams for health");
+            debug!(
+                categories = cat_ids.len(),
+                "probing live streams for health"
+            );
 
             'probe: for (cid, _) in cat_ids {
                 let streams_url = with_query(

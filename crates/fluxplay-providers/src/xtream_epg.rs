@@ -53,9 +53,7 @@ impl XtreamClient {
         let parallel = max_parallel.max(1);
         info!(
             streams = stream_ids.len(),
-            limit_per,
-            parallel,
-            "short EPG batch start"
+            limit_per, parallel, "short EPG batch start"
         );
 
         for chunk in stream_ids.chunks(parallel) {
@@ -137,10 +135,11 @@ fn parse_epg_listings(value: &Value, stream_id: &str) -> Vec<EpgProgramme> {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| {
-                item.get("epg_id")
-                    .and_then(|v| v.as_str().map(str::to_string).or_else(|| {
-                        v.as_u64().map(|n| n.to_string())
-                    }))
+                item.get("epg_id").and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                })
             })
             .unwrap_or_else(|| stream_id.to_string());
 
@@ -188,7 +187,8 @@ fn decode_maybe_b64(raw: &str) -> String {
         if let Ok(bytes) = B64.decode(t) {
             if let Ok(s) = String::from_utf8(bytes) {
                 let clean = !s.trim().is_empty()
-                    && s.chars().all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'));
+                    && s.chars()
+                        .all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'));
                 if clean {
                     return s;
                 }

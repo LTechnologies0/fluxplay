@@ -162,10 +162,8 @@ mod tests {
 
     #[test]
     fn preserves_path_prefix_on_get_php() {
-        let c = parse_xtream_get_php(
-            "http://panel.example/c/get.php?username=abc&password=xyz",
-        )
-        .unwrap();
+        let c = parse_xtream_get_php("http://panel.example/c/get.php?username=abc&password=xyz")
+            .unwrap();
         assert_eq!(c.base, "http://panel.example/c");
         let portal = Url::parse(&c.base).unwrap();
         let api = join_portal_script(&portal, "player_api.php");

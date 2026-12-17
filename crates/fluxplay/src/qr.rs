@@ -226,7 +226,14 @@ fn draw_function(version: usize, fun: &mut [Vec<bool>], dark: &mut [Vec<bool>]) 
     finder(fun, dark, 0, size - 7);
     // Separators (light).
     for i in 0..8 {
-        for (x, y) in [(i, 7), (7, i), (size - 8 + i, 7), (size - 8, i), (i, size - 8), (7, size - 8 + i)] {
+        for (x, y) in [
+            (i, 7),
+            (7, i),
+            (size - 8 + i, 7),
+            (size - 8, i),
+            (i, size - 8),
+            (7, size - 8 + i),
+        ] {
             if x < size && y < size {
                 fun[y][x] = true;
                 dark[y][x] = false;
@@ -391,7 +398,9 @@ fn penalty(m: &[Vec<bool>]) -> i32 {
             }
         }
     }
-    let finder = [true, false, true, true, true, false, true, false, false, false, false];
+    let finder = [
+        true, false, true, true, true, false, true, false, false, false, false,
+    ];
     for row in m {
         p += finder_penalty(row, &finder);
     }

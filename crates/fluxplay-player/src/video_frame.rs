@@ -80,7 +80,11 @@ impl VideoFrame {
         let FrameData::Cpu(bytes) = &self.data else {
             return None;
         };
-        let (w, h, pitch) = (self.width as usize, self.height as usize, self.pitch as usize);
+        let (w, h, pitch) = (
+            self.width as usize,
+            self.height as usize,
+            self.pitch as usize,
+        );
         if bytes.len() < pitch * self.layout.rows(self.height) as usize {
             return None;
         }
@@ -166,7 +170,11 @@ pub struct GpuFrame {
 
 impl GpuFrame {
     #[allow(dead_code)]
-    pub(crate) fn new(slots: Arc<dyn Any + Send + Sync>, slot: u32, release: Arc<SlotRelease>) -> Self {
+    pub(crate) fn new(
+        slots: Arc<dyn Any + Send + Sync>,
+        slot: u32,
+        release: Arc<SlotRelease>,
+    ) -> Self {
         Self {
             slots,
             slot,
@@ -184,7 +192,9 @@ struct SlotLease {
 
 impl Drop for SlotLease {
     fn drop(&mut self) {
-        self.release.released.fetch_or(1 << self.slot, Ordering::AcqRel);
+        self.release
+            .released
+            .fetch_or(1 << self.slot, Ordering::AcqRel);
     }
 }
 

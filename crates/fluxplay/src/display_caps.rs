@@ -61,9 +61,9 @@ impl DisplaySession {
     }
 }
 
-use crate::gpu_topology::GpuTopology;
 #[cfg(any(test, not(target_os = "android")))]
 use crate::gpu_topology::GpuDevice;
+use crate::gpu_topology::GpuTopology;
 // Linux/macOS probe + tests only (Windows builds the topology from user32; the
 // function does not exist on Android).
 #[cfg(any(test, all(not(windows), not(target_os = "android"))))]
@@ -141,7 +141,11 @@ impl DisplayCaps {
         } else {
             String::new()
         };
-        let bat = if self.probe.on_battery { " · batterie" } else { "" };
+        let bat = if self.probe.on_battery {
+            " · batterie"
+        } else {
+            ""
+        };
         let gpu = if self.probe.gpu_topology.devices.len() > 1 {
             self.probe.gpu_topology.summary()
         } else {
@@ -189,7 +193,11 @@ pub fn resolve_caps(
         .unwrap_or(probe.monitor_hz)
         .clamp(MIN_HZ, MAX_HZ);
 
-    let soft_budget = soft_video_budget(probe.gpu_topology.display_tier(), stage_wh, probe.on_battery);
+    let soft_budget = soft_video_budget(
+        probe.gpu_topology.display_tier(),
+        stage_wh,
+        probe.on_battery,
+    );
     let mut gpu_gui_budget = match probe.gpu_topology.display_tier() {
         GpuTier::Discrete => 240,
         GpuTier::Integrated => 120,
@@ -213,7 +221,9 @@ pub fn resolve_caps(
                 && crate::android_bridge::is_video_surface_ready()
             {
                 // Live Surface session: no soft upload tax — track panel GUI Hz.
-                gpu_gui_budget = gpu_gui_budget.max(b.gui_hz).min(caps.refresh_hz.max(60).min(120));
+                gpu_gui_budget = gpu_gui_budget
+                    .max(b.gui_hz)
+                    .min(caps.refresh_hz.max(60).min(120));
             } else {
                 gpu_gui_budget = gpu_gui_budget.min(b.gui_hz);
             }
@@ -308,9 +318,7 @@ fn derive_tuning(probe: &DisplayProbe, gui_hz: u32) -> RuntimeTuning {
         .unwrap_or(image_inflight)
         .clamp(4, 48);
 
-    let image_prefetch = ((gui_hz / 8).max(6) as usize)
-        .min(24)
-        .min(image_inflight);
+    let image_prefetch = ((gui_hz / 8).max(6) as usize).min(24).min(image_inflight);
 
     let mut virtual_overscan: usize = if gui_hz >= 120 {
         18
@@ -576,8 +584,7 @@ fn probe_monitor() -> Option<(String, u32, u32, u32, &'static str)> {
         // Prefer live device_caps refresh Hz when available.
         if let Some(caps) = crate::android_bridge::poll_android_device_caps() {
             if caps.refresh_hz >= 24 {
-                let (sw, sh) = crate::android_bridge::video_surface_size()
-                    .unwrap_or((0, 0));
+                let (sw, sh) = crate::android_bridge::video_surface_size().unwrap_or((0, 0));
                 return Some((
                     format!("{} {}", caps.manufacturer, caps.model),
                     caps.refresh_hz.clamp(MIN_HZ, MAX_HZ),
@@ -640,10 +647,7 @@ fn parse_mode_wh(mode: &str) -> (u32, u32) {
         .chars()
         .take_while(|c| c.is_ascii_digit())
         .collect::<String>();
-    (
-        w.parse().unwrap_or(0),
-        h.parse().unwrap_or(0),
-    )
+    (w.parse().unwrap_or(0), h.parse().unwrap_or(0))
 }
 
 /// Parse `xrandr` current mode marked with `*`. Returns (name, hz, w, h).
@@ -953,7 +957,11 @@ fn render_node_for_slot(nodes: &[(String, String)], slot: &str) -> Option<String
 #[cfg(any(test, not(target_os = "android")))]
 fn classify_gpu(lower: &str) -> (GpuTier, u8) {
     // Whole words: "ati" is also in "Corporation".
-    let word = |w: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| t == w);
+    let word = |w: &str| {
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|t| t == w)
+    };
     let nvidia = lower.contains("nvidia");
     let amd = word("amd") || word("ati") || lower.contains("radeon");
     let intel = lower.contains("intel");
@@ -1067,7 +1075,11 @@ eDP-1 "BOE 0x0A1C"
         let (name, tier) = parse_lspci_gpu(out).unwrap();
         // Display role prefers iGPU on hybrid; decode can be discrete.
         assert_eq!(tier, GpuTier::Integrated);
-        assert!(name.to_ascii_lowercase().contains("radeon") || name.contains("Rembrandt") || name.contains("680M"));
+        assert!(
+            name.to_ascii_lowercase().contains("radeon")
+                || name.contains("Rembrandt")
+                || name.contains("680M")
+        );
         let topo = topology_from_devices(parse_lspci_gpus(out));
         assert!(topo.is_hybrid());
         assert_eq!(topo.display.tier, GpuTier::Integrated);
@@ -1152,8 +1164,14 @@ eDP-1 "BOE 0x0A1C"
         let slots = lspci_gpu_slots(out);
         assert_eq!(slots, vec!["01:00.0".to_string(), "75:00.0".to_string()]);
         let nodes = vec![
-            ("0000:75:00.0".to_string(), "/dev/dri/renderD128".to_string()),
-            ("0000:01:00.0".to_string(), "/dev/dri/renderD129".to_string()),
+            (
+                "0000:75:00.0".to_string(),
+                "/dev/dri/renderD128".to_string(),
+            ),
+            (
+                "0000:01:00.0".to_string(),
+                "/dev/dri/renderD129".to_string(),
+            ),
         ];
         assert_eq!(
             render_node_for_slot(&nodes, &slots[0]).as_deref(),
@@ -1208,11 +1226,15 @@ mod win_display {
     pub fn primary_mode() -> Option<(u32, u32, u32)> {
         let mut dm = DevModeW([0; 220]);
         dm.0[68..70].copy_from_slice(&220u16.to_le_bytes()); // dmSize
-        // SAFETY: `dm` is a zeroed DEVMODEW-sized buffer with dmSize set.
+                                                             // SAFETY: `dm` is a zeroed DEVMODEW-sized buffer with dmSize set.
         if unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut dm) } == 0 {
             return None;
         }
-        let (w, h, hz) = (read_u32(&dm.0, 172), read_u32(&dm.0, 176), read_u32(&dm.0, 184));
+        let (w, h, hz) = (
+            read_u32(&dm.0, 172),
+            read_u32(&dm.0, 176),
+            read_u32(&dm.0, 184),
+        );
         // 0/1 mean "hardware default" — not a usable rate.
         (hz > 1).then_some((w, h, hz))
     }
@@ -1242,7 +1264,9 @@ mod win_display {
                 continue;
             }
             let end = dd.device_string.iter().position(|&c| c == 0).unwrap_or(128);
-            let name = String::from_utf16_lossy(&dd.device_string[..end]).trim().to_string();
+            let name = String::from_utf16_lossy(&dd.device_string[..end])
+                .trim()
+                .to_string();
             let lower = name.to_ascii_lowercase();
             if name.is_empty() || lower.contains("basic render") || lower.contains("remote display")
             {

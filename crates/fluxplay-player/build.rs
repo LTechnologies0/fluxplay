@@ -109,7 +109,10 @@ fn setup_libmpv() {
     let include_dir = include_dir.expect("header_ok");
     println!(
         "cargo:rerun-if-changed={}",
-        Path::new(&include_dir).join("mpv").join("client.h").display()
+        Path::new(&include_dir)
+            .join("mpv")
+            .join("client.h")
+            .display()
     );
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
@@ -149,26 +152,16 @@ fn setup_libmpv() {
         println!("cargo:rustc-link-lib=dylib=mpv");
     }
 
-    let bundle_rpath = env::var("FLUXPLAY_BUNDLE_RPATH").ok().as_deref() == Some("1")
-        || env::var_os("CARGO_FEATURE_BUNDLE_RPATH").is_some();
     let target = env::var("TARGET").unwrap_or_default();
     let cross_android = target.contains("android");
     let is_linux = target.contains("linux");
     let is_macos = target.contains("apple-darwin") || target.contains("macos");
-    if bundle_rpath && !cross_android {
-        // Portable runtree only — never bake absolute host Homebrew/system paths.
-        if is_linux {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/lib");
-        } else if is_macos {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/lib");
-        }
-        // Dev builds: aussi trouver la lib système là où build.rs l'a découverte,
-        // pour que `cargo test` fonctionne sans LD_LIBRARY_PATH.
-        if (is_linux || is_macos) && !cross_android {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
-        }
-    } else if !cross_android && !bundle_rpath && (is_linux || is_macos) {
-        // Dev builds: allow finding system libmpv without LD_LIBRARY_PATH.
+    // Rpath relatif ($ORIGIN/lib, @loader_path/lib) est émis une seule fois
+    // par le build.rs de la crate binaire `fluxplay` (fluxplay/build.rs) :
+    // ne pas le dupliquer ici dans la bibliothèque fluxplay-player.
+    // Seul le rpath absolu du lib_dir de dev est conservé pour que
+    // `cargo test` fonctionne sans LD_LIBRARY_PATH sur la machine de build.
+    if !cross_android && (is_linux || is_macos) {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
     }
 
@@ -184,16 +177,17 @@ fn setup_ffmpeg() {
     println!("cargo:rerun-if-changed=native/ffmpeg_embed.h");
 
     let require = env::var("FLUXPLAY_REQUIRE_FFMPEG").ok().as_deref() == Some("1");
-    let include_dir = discover_ffmpeg_include_dir();
+    // Découvrez les libs d'abord, puis choisissez des include headers dont
+    // l'ABI majeure matche ces libs (évite de lier des headers FFmpeg 8 contre
+    // des libs FFmpeg 7, ou l'inverse).
     let lib_dir = discover_ffmpeg_lib_dir();
+    let include_dir = discover_ffmpeg_include_dir(&lib_dir);
 
     let header_ok = include_dir
         .as_ref()
         .is_some_and(|inc| ffmpeg_headers_ok(Path::new(inc)));
 
-    let link_specs = lib_dir
-        .as_ref()
-        .and_then(|d| ffmpeg_link_specs(d));
+    let link_specs = lib_dir.as_ref().and_then(|d| ffmpeg_link_specs(d));
 
     // Headers and libraries must agree on ABI majors (e.g. libavcodec 62):
     // the C embed compiles against the headers but links the libraries.
@@ -243,10 +237,7 @@ fn setup_ffmpeg() {
     let link_dir = out.join("ffmpeg_link");
     let _ = std::fs::create_dir_all(&link_dir);
     for spec in &link_specs {
-        if let Some(short) = spec
-            .strip_prefix("lib")
-            .and_then(|s| s.split(".so").next())
-        {
+        if let Some(short) = spec.strip_prefix("lib").and_then(|s| s.split(".so").next()) {
             // versioned: libavcodec.so.62 → symlink libavcodec.so
             let dest = link_dir.join(format!("lib{short}.so"));
             let _ = std::fs::remove_file(&dest);
@@ -303,9 +294,7 @@ fn discover_mpv_lib_dir() -> Option<PathBuf> {
         } else {
             "x86"
         };
-        let vendored = manifest
-            .join("../../vendor/android-native")
-            .join(abi);
+        let vendored = manifest.join("../../vendor/android-native").join(abi);
         if vendored.join("libmpv.so").is_file() {
             println!(
                 "cargo:warning=using vendored Android libmpv ({})",
@@ -424,25 +413,45 @@ fn discover_mpv_include_dir(lib_dir: &Option<PathBuf>) -> Option<PathBuf> {
         .find(|candidate| candidate.join("mpv").join("client.h").is_file())
 }
 
-fn discover_ffmpeg_include_dir() -> Option<PathBuf> {
+/// True when `inc` exposes the needed headers and, when `lib_dir` is known,
+/// its ABI majors match the libraries found in `lib_dir`.
+fn include_dir_ok(inc: &Path, lib_dir: &Option<PathBuf>) -> bool {
+    if !ffmpeg_headers_ok(inc) {
+        return false;
+    }
+    let Some(lib) = lib_dir else {
+        return true;
+    };
+    let Some(specs) = ffmpeg_link_specs(lib) else {
+        return false;
+    };
+    ffmpeg_abi_ok(inc, lib, &specs)
+}
+
+fn discover_ffmpeg_include_dir(lib_dir: &Option<PathBuf>) -> Option<PathBuf> {
     if let Ok(d) = env::var("FFMPEG_INCLUDE_DIR") {
-        return Some(PathBuf::from(d));
+        let p = PathBuf::from(d);
+        if include_dir_ok(&p, lib_dir) {
+            return Some(p);
+        }
     }
     if let Ok(prefix) = env::var("FFMPEG_PREFIX") {
         let inc = PathBuf::from(prefix).join("include");
-        if ffmpeg_headers_ok(&inc) {
+        if include_dir_ok(&inc, lib_dir) {
             return Some(inc);
         }
     }
-    // Prefer vendored FFmpeg 8.x headers when linking distro .so.62 (ABI match).
+    // Vendored FFmpeg 8.x headers: only use them when they match the linked
+    // distro libs' ABI (e.g. both .so.62). Otherwise fall through to system
+    // headers that actually match the libraries.
     let vendored = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("vendor")
         .join("ffmpeg-include");
-    if ffmpeg_headers_ok(&vendored) {
+    if include_dir_ok(&vendored, lib_dir) {
         return Some(vendored);
     }
     for candidate in candidate_include_dirs() {
-        if ffmpeg_headers_ok(&candidate) {
+        if include_dir_ok(&candidate, lib_dir) {
             return Some(candidate);
         }
     }
@@ -451,7 +460,7 @@ fn discover_ffmpeg_include_dir() -> Option<PathBuf> {
         PathBuf::from("/tmp/ffmpeg"),
     ]
     .into_iter()
-    .find(|candidate| ffmpeg_headers_ok(candidate))
+    .find(|candidate| include_dir_ok(candidate, lib_dir))
 }
 
 fn ffmpeg_headers_ok(inc: &Path) -> bool {
@@ -470,7 +479,10 @@ fn ffmpeg_header_major(inc: &Path, stem: &str, macro_name: &str) -> Option<u32> 
         };
         for line in text.lines() {
             let line = line.trim();
-            if let Some(rest) = line.strip_prefix("#define").and_then(|r| r.trim_start().strip_prefix(macro_name)) {
+            if let Some(rest) = line
+                .strip_prefix("#define")
+                .and_then(|r| r.trim_start().strip_prefix(macro_name))
+            {
                 if rest.starts_with(char::is_whitespace) {
                     return rest.split_whitespace().next()?.parse().ok();
                 }

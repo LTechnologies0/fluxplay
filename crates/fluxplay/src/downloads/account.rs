@@ -357,7 +357,9 @@ impl Account {
                     // reproduce, so it no longer counts as the first of a pair.
                     st.suspect = None;
                 }
-                let wait = RETRY_NO_GAIN.saturating_mul(1 << st.no_gain.min(4)).min(PROBE_HOLD);
+                let wait = RETRY_NO_GAIN
+                    .saturating_mul(1 << st.no_gain.min(4))
+                    .min(PROBE_HOLD);
                 st.no_gain += 1;
                 st.hold_until = Some(now + wait);
                 st.hold_rate = before.max(rate);
@@ -424,10 +426,18 @@ mod tests {
     fn refusals_outside_a_trial_give_one_back_when_repeated() {
         let a = Account::detached(3, 8);
         a.refused();
-        assert_eq!(a.cap(), 3, "one refusal may be a span handover counted twice");
+        assert_eq!(
+            a.cap(),
+            3,
+            "one refusal may be a span handover counted twice"
+        );
         a.refused();
         assert_eq!(a.cap(), 2);
-        assert_eq!(a.ceiling(), 8, "no limit learned from a refusal outside a trial");
+        assert_eq!(
+            a.ceiling(),
+            8,
+            "no limit learned from a refusal outside a trial"
+        );
     }
 
     fn trial_at(a: &Account, cap: usize) {
@@ -443,10 +453,18 @@ mod tests {
         trial_at(&a, 5);
         a.refused();
         assert_eq!(a.cap(), 4);
-        assert_eq!(a.ceiling(), 8, "one refusal may be a panel still counting a closed stream");
+        assert_eq!(
+            a.ceiling(),
+            8,
+            "one refusal may be a panel still counting a closed stream"
+        );
         trial_at(&a, 5);
         a.refused();
-        assert_eq!(a.ceiling(), 3, "refused twice at 5: 4 work, one kept for playback");
+        assert_eq!(
+            a.ceiling(),
+            3,
+            "refused twice at 5: 4 work, one kept for playback"
+        );
     }
 
     #[test]
@@ -456,7 +474,11 @@ mod tests {
         a.refused();
         trial_at(&a, 5);
         a.refused();
-        assert_eq!(a.ceiling(), 3, "refused the 5th: 4 work, one kept for playback");
+        assert_eq!(
+            a.ceiling(),
+            3,
+            "refused the 5th: 4 work, one kept for playback"
+        );
         assert_eq!(a.cap(), 3);
     }
 
@@ -472,7 +494,10 @@ mod tests {
         assert_eq!(a.cap(), 4, "same burst: no second decrement");
         assert_eq!(a.ceiling(), 8, "same burst: no ceiling learned");
         let hold = a.state().hold_until.unwrap() - Instant::now();
-        assert!(hold <= RETRY_REFUSED && hold > RETRY_REFUSED / 2, "trial hold not overwritten");
+        assert!(
+            hold <= RETRY_REFUSED && hold > RETRY_REFUSED / 2,
+            "trial hold not overwritten"
+        );
     }
 
     #[tokio::test]
@@ -521,7 +546,10 @@ mod tests {
         {
             let mut st = a.state();
             st.in_use = 1;
-            st.last_probe = Some((Instant::now() - Duration::from_secs(1), a.bytes.load(Ordering::Relaxed)));
+            st.last_probe = Some((
+                Instant::now() - Duration::from_secs(1),
+                a.bytes.load(Ordering::Relaxed),
+            ));
         }
         a.add_bytes(1_500_000);
         a.probe(Duration::ZERO);
@@ -538,7 +566,10 @@ mod tests {
         assert_eq!(b.cap(), 4);
         assert_eq!(a.state().streams_max, 2, "the latest announcement applies");
         assert!(Arc::ptr_eq(&a, &b));
-        assert!(!Arc::ptr_eq(&Account::shared("", 2, 1), &Account::shared("", 2, 1)));
+        assert!(!Arc::ptr_eq(
+            &Account::shared("", 2, 1),
+            &Account::shared("", 2, 1)
+        ));
     }
 
     #[tokio::test]

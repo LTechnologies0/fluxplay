@@ -19,8 +19,7 @@ use tracing::info;
 use crate::wg_proxy::{parse_profile, WgProxy};
 
 static PROXY: OnceLock<Mutex<Option<WgProxy>>> = OnceLock::new();
-static START_IN_FLIGHT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static START_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn proxy_lock() -> &'static Mutex<Option<WgProxy>> {
     PROXY.get_or_init(|| Mutex::new(None))
@@ -54,11 +53,17 @@ pub async fn probe_dns(host: &str) -> String {
     }) else {
         return fluxplay_providers::probe_dns(host).await;
     };
-    let first = servers.first().map(|s| s.ip().to_string()).unwrap_or_else(|| "-".into());
+    let first = servers
+        .first()
+        .map(|s| s.ip().to_string())
+        .unwrap_or_else(|| "-".into());
     match lookup.await {
         Ok(ips) => {
             let list: Vec<_> = ips.iter().map(|ip| ip.to_string()).collect();
-            format!("{host} → {} (dans le tunnel, résolveur {first})", list.join(", "))
+            format!(
+                "{host} → {} (dans le tunnel, résolveur {first})",
+                list.join(", ")
+            )
         }
         Err(e) => format!("échec DNS dans le tunnel pour {host} : {e}"),
     }

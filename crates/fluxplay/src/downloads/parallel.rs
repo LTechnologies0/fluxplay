@@ -285,8 +285,7 @@ impl Shared {
         let current = self.current.lock().unwrap_or_else(|p| p.into_inner());
         let cur = (*current).min(servers.len() - 1);
         Self::usable(&servers[cur], now)
-            || (servers[cur].active == 0
-                && servers.iter().any(|s| Self::usable(s, now)))
+            || (servers[cur].active == 0 && servers.iter().any(|s| Self::usable(s, now)))
     }
 
     fn all_bad(&self) -> bool {
@@ -313,7 +312,6 @@ impl Shared {
             ServerOutcome::Bad => s.bad = true,
         }
     }
-
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -432,7 +430,8 @@ pub(crate) async fn run(
     let result = loop {
         // Connections beyond the account's slots wait for one: that demand is
         // what lets the account try another.
-        while set.len() < MAX_CONNECTIONS && sh.work().has_work(&sh.tuning) && sh.server_available() {
+        while set.len() < MAX_CONNECTIONS && sh.work().has_work(&sh.tuning) && sh.server_available()
+        {
             spawn(&mut set, None);
         }
         if set.is_empty() {
@@ -449,7 +448,11 @@ pub(crate) async fn run(
                         .unwrap_or_else(|| "aucun serveur ne fournit ce fichier".into()),
                 ))
             } else {
-                let e = sh.last_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                let e = sh
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
                 Err(Retry(e.unwrap_or_else(|| "connexion interrompue".into())))
             };
         }
@@ -626,7 +629,10 @@ async fn open(
         fail(ServerOutcome::Bad, "plage inattendue".into());
     } else if status.is_success() {
         sh.lost_ranges.store(true, Ordering::SeqCst);
-        fail(ServerOutcome::Bad, "le serveur ne découpe pas le fichier".into());
+        fail(
+            ServerOutcome::Bad,
+            "le serveur ne découpe pas le fichier".into(),
+        );
     } else {
         let msg = format!("HTTP {status}");
         match status.as_u16() {
@@ -642,7 +648,11 @@ async fn open(
         }
     }
     if sh.all_bad() && !sh.lost_ranges.load(Ordering::SeqCst) {
-        let e = sh.last_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let e = sh
+            .last_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         return Err(e.unwrap_or_else(|| "aucun serveur ne fournit ce fichier".into()));
     }
     Ok(None)
@@ -738,7 +748,12 @@ fn outcome_after(moved: u64) -> ServerOutcome {
 
 /// Write the buffered bytes that still belong to span `id` at `pos`.
 /// `Ok(true)` once the span is complete.
-async fn flush(sh: &Arc<Shared>, id: u64, pos: &mut u64, buf: &mut Vec<u8>) -> Result<bool, String> {
+async fn flush(
+    sh: &Arc<Shared>,
+    id: u64,
+    pos: &mut u64,
+    buf: &mut Vec<u8>,
+) -> Result<bool, String> {
     let n = sh.work().clamp(id, buf.len() as u64) as usize;
     if n == 0 {
         buf.clear();
@@ -800,8 +815,14 @@ mod tests {
     fn range_total_star_or_absent_is_accepted() {
         assert!(range_matches_total(Some((10, Some(100))), 10, 100));
         assert!(range_matches_total(Some((10, None)), 10, 100));
-        assert!(!range_matches_total(Some((10, Some(99))), 10, 100), "different total");
-        assert!(!range_matches_total(Some((9, None)), 10, 100), "wrong start");
+        assert!(
+            !range_matches_total(Some((10, Some(99))), 10, 100),
+            "different total"
+        );
+        assert!(
+            !range_matches_total(Some((9, None)), 10, 100),
+            "wrong start"
+        );
         assert!(!range_matches_total(None, 10, 100));
     }
 

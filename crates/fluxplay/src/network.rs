@@ -112,7 +112,8 @@ pub fn clear_wireguard_profile(net: &NetworkSettings) -> NetworkSettings {
 /// Refresh bootstrap DNS from the on-disk profile without changing app DNS prefs.
 pub fn refresh_bootstrap_dns(net: &NetworkSettings) -> Result<NetworkSettings, String> {
     let path = wireguard_active_path();
-    let text = std::fs::read_to_string(&path).map_err(|_| "Profil WireGuard introuvable".to_string())?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|_| "Profil WireGuard introuvable".to_string())?;
     let mut out = net.clone();
     match parse_wg_dns(&text) {
         Some(dns) if !dns.is_empty() => {
@@ -168,7 +169,9 @@ pub fn wireguard_status_line(net: &NetworkSettings) -> String {
                 "Tunnel app actif (« {name} ») — proxy local {addr} (SOCKS5 + HTTP). DNS résolu dans le tunnel ({bootstrap})."
             )
         } else if crate::wg_tunnel::tunnel_start_in_flight() {
-            format!("Profil « {name} » — démarrage du tunnel, vérification du handshake… ({bootstrap})")
+            format!(
+                "Profil « {name} » — démarrage du tunnel, vérification du handshake… ({bootstrap})"
+            )
         } else {
             format!("Profil « {name} » activé ({bootstrap}) — tunnel non établi.")
         }

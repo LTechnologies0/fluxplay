@@ -4,22 +4,20 @@
 //! Pure view helpers — operational logs live in `main` Message handlers.
 //! GLES rule: never put nav labels inside styled `button` / heavy container chrome.
 
+use iced::widget::image::Handle;
+use iced::widget::scrollable::Viewport;
 use iced::widget::{
     column, container, image, mouse_area, pin, row, scrollable, stack, text, text_input, Column,
     Row, Space,
 };
-use iced::widget::scrollable::Viewport;
-use iced::widget::image::Handle;
-use iced::{
-    mouse, Alignment, Background, Border, Color, Element, Fill, Length, Padding, Theme,
-};
+use iced::{mouse, Alignment, Background, Border, Color, Element, Fill, Length, Padding, Theme};
 use std::borrow::Cow;
 
 use crate::theme::{
     elevation_shadow, radius_fab, radius_list_item, radius_nav_pill, radius_poster, type_font,
-    type_style, TypeRole, UiTheme, MOSAIC_GAP, CARD_RADIUS, RADIUS_FULL, RADIUS_LARGE_INCREASED,
-    RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, RADIUS_XXL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXS,
-    TYPE_BODY_M, TYPE_LABEL_L, TYPE_LABEL_M, TYPE_TITLE_M, TYPE_TITLE_S,
+    type_style, TypeRole, UiTheme, CARD_RADIUS, MOSAIC_GAP, RADIUS_FULL, RADIUS_LARGE_INCREASED,
+    RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, RADIUS_XXL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    SPACE_XXS, TYPE_BODY_M, TYPE_LABEL_L, TYPE_LABEL_M, TYPE_TITLE_M, TYPE_TITLE_S,
 };
 use fluxplay_core::models::CategorySelection;
 
@@ -51,9 +49,7 @@ pub enum BrowseIndex {
     #[default]
     Empty,
     /// Contiguous catalog `0..len` (VOD/Series « All », or Live-only bundles).
-    Identity {
-        len: usize,
-    },
+    Identity { len: usize },
     /// Filtered / searched / favorites subset.
     Mapped(Vec<usize>),
 }
@@ -144,10 +140,7 @@ fn soft_scroll_style(ui: UiTheme) -> impl Fn(&Theme, scrollable::Status) -> scro
 }
 
 /// Thin, muted scrollbar — media-center feel (not OS-fat defaults).
-pub fn soft_scroll<'a>(
-    ui: UiTheme,
-    body: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
+pub fn soft_scroll<'a>(ui: UiTheme, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     #[cfg(target_os = "android")]
     let (rail, scroller) = (12.0_f32, 12.0_f32);
     #[cfg(not(target_os = "android"))]
@@ -363,7 +356,10 @@ mod virtual_scroll_tests {
             let y = (i as f32 / 499.0) * max_scroll;
             let s = virtual_slice(y, view_h, item_h, total_rows, 16);
             let mounted = s.end.saturating_sub(s.start);
-            assert!(mounted > 0 && mounted <= 64, "mounted={mounted} y={y} {s:?}");
+            assert!(
+                mounted > 0 && mounted <= 64,
+                "mounted={mounted} y={y} {s:?}"
+            );
             let mid = mounted as f32 * item_h;
             let covers = y < s.top_spacer + mid && y + view_h > s.top_spacer;
             assert!(covers, "blank @ y={y} {s:?}");
@@ -534,18 +530,11 @@ pub fn virtual_column<'a>(
 }
 
 /// iced struggles with a single multi‑hundred‑kpx `Space` — chunk them.
-pub fn push_spacer_chunks<'a>(
-    mut col: Column<'a, Message>,
-    height: f32,
-) -> Column<'a, Message> {
+pub fn push_spacer_chunks<'a>(mut col: Column<'a, Message>, height: f32) -> Column<'a, Message> {
     let mut left = height.max(0.0);
     while left > 0.5 {
         let chunk = left.min(24_000.0);
-        col = col.push(
-            Space::new()
-                .height(Length::Fixed(chunk))
-                .width(Fill),
-        );
+        col = col.push(Space::new().height(Length::Fixed(chunk)).width(Fill));
         left -= chunk;
     }
     col
@@ -825,8 +814,8 @@ pub fn mode_rail<'a>(
         } else {
             Color::TRANSPARENT
         };
-        let indicator = container(Space::new().width(4.0).height(label_size + 14.0))
-            .style(move |_t: &Theme| container::Style {
+        let indicator = container(Space::new().width(4.0).height(label_size + 14.0)).style(
+            move |_t: &Theme| container::Style {
                 background: Some(Background::Color(if active {
                     ui.primary()
                 } else {
@@ -837,7 +826,8 @@ pub fn mode_rail<'a>(
                     ..Default::default()
                 },
                 ..Default::default()
-            });
+            },
+        );
         let hit = container(
             row![
                 indicator,
@@ -1012,75 +1002,75 @@ pub fn mode_top_nav_ex<'a>(
 
     #[cfg(not(target_os = "android"))]
     {
-    let cell_h = (TOUCH_TARGET + label_size + 10.0).clamp(64.0, 72.0);
-    let cell_w = 108.0_f32;
+        let cell_h = (TOUCH_TARGET + label_size + 10.0).clamp(64.0, 72.0);
+        let cell_w = 108.0_f32;
 
-    let cell = |ic: crate::icons::Icon, label: &'a str, msg: Message, active: bool| {
-        let fg = if active {
-            ui.on_primary_container()
-        } else {
-            ui.on_surface_variant()
-        };
-        let pill_bg = if active {
-            ui.primary_container()
-        } else {
-            Color::TRANSPARENT
-        };
-        let icon_chrome = container(crate::icons::icon(ic, 22.0, fg))
-            .padding(Padding::from([6, 12]))
-            .style(move |_t: &Theme| container::Style {
-                background: Some(Background::Color(pill_bg)),
-                border: Border {
-                    radius: RADIUS_XL.into(),
+        let cell = |ic: crate::icons::Icon, label: &'a str, msg: Message, active: bool| {
+            let fg = if active {
+                ui.on_primary_container()
+            } else {
+                ui.on_surface_variant()
+            };
+            let pill_bg = if active {
+                ui.primary_container()
+            } else {
+                Color::TRANSPARENT
+            };
+            let icon_chrome = container(crate::icons::icon(ic, 22.0, fg))
+                .padding(Padding::from([6, 12]))
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(pill_bg)),
+                    border: Border {
+                        radius: RADIUS_XL.into(),
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            });
-        mouse_area(
-            container(
-                column![
-                    icon_chrome,
-                    text(label).size(label_size.max(11.0)).color(fg),
-                ]
-                .spacing(2)
+                });
+            mouse_area(
+                container(
+                    column![
+                        icon_chrome,
+                        text(label).size(label_size.max(11.0)).color(fg),
+                    ]
+                    .spacing(2)
+                    .align_x(Alignment::Center)
+                    .width(Fill),
+                )
+                .width(Length::Fixed(cell_w))
+                .height(Length::Fixed(cell_h))
                 .align_x(Alignment::Center)
-                .width(Fill),
+                .align_y(Alignment::Center),
             )
-            .width(Length::Fixed(cell_w))
-            .height(Length::Fixed(cell_h))
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
+            .on_press(msg)
+        };
+
+        let nav_chrome = move |_t: &Theme| container::Style {
+            background: Some(Background::Color(ui.surface_container())),
+            border: Border {
+                color: ui.outline_variant(),
+                width: 1.0,
+                radius: RADIUS_XXL.into(),
+            },
+            ..Default::default()
+        };
+
+        // Fixed-width cells that wrap and stay centered. Fill cells were stretching
+        // each destination across the whole window ("options étalées").
+        let _strip = landscape_strip;
+        let mut nav_row = Row::new().spacing(SPACE_SM).width(Fill);
+        for (ic, label, msg, active) in collected {
+            nav_row = nav_row.push(cell(ic, label, msg, active));
+        }
+        container(
+            nav_row
+                .wrap()
+                .vertical_spacing(if _strip { SPACE_XXS } else { SPACE_XS })
+                .align_x(iced::alignment::Horizontal::Center),
         )
-        .on_press(msg)
-    };
-
-    let nav_chrome = move |_t: &Theme| container::Style {
-        background: Some(Background::Color(ui.surface_container())),
-        border: Border {
-            color: ui.outline_variant(),
-            width: 1.0,
-            radius: RADIUS_XXL.into(),
-        },
-        ..Default::default()
-    };
-
-    // Fixed-width cells that wrap and stay centered. Fill cells were stretching
-    // each destination across the whole window ("options étalées").
-    let _strip = landscape_strip;
-    let mut nav_row = Row::new().spacing(SPACE_SM).width(Fill);
-    for (ic, label, msg, active) in collected {
-        nav_row = nav_row.push(cell(ic, label, msg, active));
-    }
-    container(
-        nav_row
-            .wrap()
-            .vertical_spacing(if _strip { SPACE_XXS } else { SPACE_XS })
-            .align_x(iced::alignment::Horizontal::Center),
-    )
-    .padding(Padding::from([6, 8]))
-    .width(Fill)
-    .style(nav_chrome)
-    .into()
+        .padding(Padding::from([6, 8]))
+        .width(Fill)
+        .style(nav_chrome)
+        .into()
     }
 }
 
@@ -1144,9 +1134,15 @@ pub fn category_sidebar<'a>(
     let total = entries.len();
     let row_h = cat_row_height();
     let slice = virtual_slice(scroll_y, view_h, row_h, total, VIRTUAL_OVERSCAN);
-    let mut rows: Vec<Element<'a, Message>> = Vec::with_capacity(slice.end.saturating_sub(slice.start));
+    let mut rows: Vec<Element<'a, Message>> =
+        Vec::with_capacity(slice.end.saturating_sub(slice.start));
     if total == 0 {
-        rows.push(text("Aucune catégorie").size(12).color(ui.ink_muted()).into());
+        rows.push(
+            text("Aucune catégorie")
+                .size(12)
+                .color(ui.ink_muted())
+                .into(),
+        );
     } else {
         for (id, name, active, count) in &entries[slice.start..slice.end] {
             let label = if *count > 0 {
@@ -1307,7 +1303,9 @@ pub fn category_chips<'a>(
 
     // Fixed strip height — Shrink+Fill parents on Android stretched chips into giant capsules.
     scrollable(chips)
-        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden()))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::hidden(),
+        ))
         .width(Fill)
         .height(Length::Fixed(strip_h))
         .into()
@@ -1324,26 +1322,34 @@ fn cat_row(label: String, msg: Message, ui: UiTheme, active: bool) -> Element<'s
     } else {
         Color::TRANSPARENT
     };
-    let bar = container(Space::new().width(if active { 4.0 } else { 0.0 }).height(22.0))
-        .style(move |_t: &Theme| container::Style {
-            background: Some(Background::Color(if active {
-                ui.primary()
-            } else {
-                Color::TRANSPARENT
-            })),
-            border: Border {
-                radius: radius_nav_pill(),
-                ..Default::default()
-            },
+    let bar = container(
+        Space::new()
+            .width(if active { 4.0 } else { 0.0 })
+            .height(22.0),
+    )
+    .style(move |_t: &Theme| container::Style {
+        background: Some(Background::Color(if active {
+            ui.primary()
+        } else {
+            Color::TRANSPARENT
+        })),
+        border: Border {
+            radius: radius_nav_pill(),
             ..Default::default()
-        });
+        },
+        ..Default::default()
+    });
     mouse_area(
         container(
             row![
                 bar,
                 Space::new().width(SPACE_SM),
                 text(label)
-                    .size(if active { TYPE_LABEL_L + 1.0 } else { TYPE_LABEL_L })
+                    .size(if active {
+                        TYPE_LABEL_L + 1.0
+                    } else {
+                        TYPE_LABEL_L
+                    })
                     .color(fg)
                     .width(Fill),
             ]
@@ -1439,7 +1445,11 @@ pub fn content_header_with<'a>(
         container(crate::icons::icon(
             crate::icons::Icon::Search,
             22.0,
-            if active { ui.primary() } else { ui.on_surface_variant() },
+            if active {
+                ui.primary()
+            } else {
+                ui.on_surface_variant()
+            },
         ))
         .padding(Padding::from([0, 4])),
         container(search_el).width(Fill),
@@ -1582,10 +1592,7 @@ pub fn media_row<'a>(
                 .into()
         } else {
             column![
-                text(title)
-                    .size(title_sz)
-                    .font(title_font)
-                    .color(title_c),
+                text(title).size(title_sz).font(title_font).color(title_c),
                 text(subtitle).size(sub_sz).color(sub_c),
             ]
             .spacing(SPACE_XXS)
@@ -1670,111 +1677,115 @@ pub fn media_row<'a>(
 
     #[cfg(not(target_os = "android"))]
     {
-    let ts = thumb_size.clamp(32.0, 72.0).max(TOUCH_TARGET - 8.0);
-    let fav_w = if on_fav.is_some() { 36.0 } else { 0.0 };
-    let label_w = (row_w - ts - fav_w - 40.0).max(64.0);
-    let use_raster_thumb = thumb.is_some();
+        let ts = thumb_size.clamp(32.0, 72.0).max(TOUCH_TARGET - 8.0);
+        let fav_w = if on_fav.is_some() { 36.0 } else { 0.0 };
+        let label_w = (row_w - ts - fav_w - 40.0).max(64.0);
+        let use_raster_thumb = thumb.is_some();
 
-    let thumb_el: Element<'a, Message> = if use_raster_thumb {
-        let handle = thumb.expect("use_raster_thumb");
-        framed_image(handle, ts, ts, CARD_RADIUS, ui.surface_container_low())
-    } else {
-        let glyph = title
-            .chars()
-            .find(|c| c.is_ascii_alphanumeric())
-            .map(|c| c.to_ascii_uppercase())
-            .unwrap_or('#');
-        container(
-            text(glyph.to_string())
-                .size((ts * 0.42).clamp(14.0, 28.0))
-                .color(ui.on_surface_variant()),
-        )
-        .width(Length::Fixed(ts))
-        .height(Length::Fixed(ts))
-        .center_x(Fill)
-        .center_y(Fill)
-        .style(move |_t: &Theme| container::Style {
-            background: Some(Background::Color(ui.surface_container_highest())),
-            border: Border {
-                radius: CARD_RADIUS.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .into()
-    };
-
-    let labels = column![
-        text(title).size(title_sz).font(title_font).color(title_c),
-        text(subtitle).size(TYPE_LABEL_M).color(ui.on_surface_variant()),
-    ]
-    .spacing(SPACE_XXS)
-    .width(Length::Fixed(label_w));
-
-    let mark = container(Space::new().width(3).height(ts.max(28.0)))
-        .style(move |_t: &Theme| container::Style {
-            background: Some(Background::Color(if active {
-                ui.primary()
-            } else {
-                Color::TRANSPARENT
-            })),
-            border: Border {
-                radius: RADIUS_FULL.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-
-    let main: Element<'a, Message> = if let Some((is_fav, fav_msg)) = on_fav {
-        row![
-            mark,
-            Space::new().width(SPACE_SM),
-            thumb_el,
-            Space::new().width(SPACE_SM),
-            labels,
-            Space::new().width(SPACE_SM),
-            mouse_area(
-                container(favorite_mark(ui, is_fav, 22.0))
-                    .width(Length::Fixed(TOUCH_TARGET - 8.0))
-                    .height(Length::Fixed(TOUCH_TARGET - 8.0))
-                    .center_x(Fill)
-                    .center_y(Fill),
+        let thumb_el: Element<'a, Message> = if use_raster_thumb {
+            let handle = thumb.expect("use_raster_thumb");
+            framed_image(handle, ts, ts, CARD_RADIUS, ui.surface_container_low())
+        } else {
+            let glyph = title
+                .chars()
+                .find(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or('#');
+            container(
+                text(glyph.to_string())
+                    .size((ts * 0.42).clamp(14.0, 28.0))
+                    .color(ui.on_surface_variant()),
             )
-            .on_press(fav_msg),
-        ]
-        .align_y(Alignment::Center)
-        .width(Length::Fixed(row_w))
-        .into()
-    } else {
-        row![
-            mark,
-            Space::new().width(SPACE_SM),
-            thumb_el,
-            Space::new().width(SPACE_SM),
-            labels,
-        ]
-        .align_y(Alignment::Center)
-        .width(Length::Fixed(row_w))
-        .into()
-    };
-
-    mouse_area(
-        container(main)
-            .width(Length::Fixed(row_w))
-            .height(Length::Fixed(list_row_height(ts)))
-            .padding(Padding::from([8, 8]))
+            .width(Length::Fixed(ts))
+            .height(Length::Fixed(ts))
+            .center_x(Fill)
             .center_y(Fill)
             .style(move |_t: &Theme| container::Style {
-                background: Some(Background::Color(row_bg)),
+                background: Some(Background::Color(ui.surface_container_highest())),
                 border: Border {
-                    radius: radius_list_item(active),
+                    radius: CARD_RADIUS.into(),
                     ..Default::default()
                 },
                 ..Default::default()
-            }),
-    )
-    .on_press(on_open)
-    .into()
+            })
+            .into()
+        };
+
+        let labels = column![
+            text(title).size(title_sz).font(title_font).color(title_c),
+            text(subtitle)
+                .size(TYPE_LABEL_M)
+                .color(ui.on_surface_variant()),
+        ]
+        .spacing(SPACE_XXS)
+        .width(Length::Fixed(label_w));
+
+        let mark =
+            container(Space::new().width(3).height(ts.max(28.0))).style(move |_t: &Theme| {
+                container::Style {
+                    background: Some(Background::Color(if active {
+                        ui.primary()
+                    } else {
+                        Color::TRANSPARENT
+                    })),
+                    border: Border {
+                        radius: RADIUS_FULL.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            });
+
+        let main: Element<'a, Message> = if let Some((is_fav, fav_msg)) = on_fav {
+            row![
+                mark,
+                Space::new().width(SPACE_SM),
+                thumb_el,
+                Space::new().width(SPACE_SM),
+                labels,
+                Space::new().width(SPACE_SM),
+                mouse_area(
+                    container(favorite_mark(ui, is_fav, 22.0))
+                        .width(Length::Fixed(TOUCH_TARGET - 8.0))
+                        .height(Length::Fixed(TOUCH_TARGET - 8.0))
+                        .center_x(Fill)
+                        .center_y(Fill),
+                )
+                .on_press(fav_msg),
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fixed(row_w))
+            .into()
+        } else {
+            row![
+                mark,
+                Space::new().width(SPACE_SM),
+                thumb_el,
+                Space::new().width(SPACE_SM),
+                labels,
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fixed(row_w))
+            .into()
+        };
+
+        mouse_area(
+            container(main)
+                .width(Length::Fixed(row_w))
+                .height(Length::Fixed(list_row_height(ts)))
+                .padding(Padding::from([8, 8]))
+                .center_y(Fill)
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(row_bg)),
+                    border: Border {
+                        radius: radius_list_item(active),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+        )
+        .on_press(on_open)
+        .into()
     }
 }
 
@@ -1792,7 +1803,9 @@ pub fn source_card<'a>(
 
     let labels = column![
         text(title).size(TYPE_TITLE_M).color(ui.on_surface()),
-        text(subtitle).size(TYPE_LABEL_M).color(ui.on_surface_variant()),
+        text(subtitle)
+            .size(TYPE_LABEL_M)
+            .color(ui.on_surface_variant()),
     ]
     .spacing(SPACE_XXS)
     .width(Fill);
@@ -1947,9 +1960,24 @@ pub fn shelf_switch<'a>(
     clear: Option<Message>,
 ) -> Element<'a, Message> {
     let mut bar = row![
-        shelf_chip(ui, "Catalogue".into(), shelf == Shelf::Catalog, Message::ShowShelf(Shelf::Catalog)),
-        shelf_chip(ui, history_label, shelf == Shelf::History, Message::ShowShelf(Shelf::History)),
-        shelf_chip(ui, fav_label, shelf == Shelf::Favorites, Message::ShowShelf(Shelf::Favorites)),
+        shelf_chip(
+            ui,
+            "Catalogue".into(),
+            shelf == Shelf::Catalog,
+            Message::ShowShelf(Shelf::Catalog)
+        ),
+        shelf_chip(
+            ui,
+            history_label,
+            shelf == Shelf::History,
+            Message::ShowShelf(Shelf::History)
+        ),
+        shelf_chip(
+            ui,
+            fav_label,
+            shelf == Shelf::Favorites,
+            Message::ShowShelf(Shelf::Favorites)
+        ),
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Center);
@@ -1963,7 +1991,11 @@ pub fn shelf_switch<'a>(
 fn shelf_chip<'a>(ui: UiTheme, label: String, on: bool, msg: Message) -> Element<'a, Message> {
     let bg = ui.surface_container();
     let fg = ui.on_surface();
-    let border = if on { ui.primary() } else { ui.outline_variant() };
+    let border = if on {
+        ui.primary()
+    } else {
+        ui.outline_variant()
+    };
     let border_w = if on { 2.0 } else { 1.0 };
     mouse_area(
         container(text(label).size(14).color(fg))
@@ -1994,7 +2026,9 @@ pub fn mosaic_tile<'a>(
     thumb: Option<&'a Handle>,
     pressed: bool,
 ) -> Element<'a, Message> {
-    mosaic_tile_marked(title, meta_line, id, on_open, ui, tile_w, thumb, pressed, None)
+    mosaic_tile_marked(
+        title, meta_line, id, on_open, ui, tile_w, thumb, pressed, None,
+    )
 }
 
 // UI tile builder: each arg maps to a distinct visual slot; a builder struct adds noise.
@@ -2119,7 +2153,9 @@ pub fn mosaic_tile_marked<'a>(
         column![
             poster,
             title_el,
-            column![facts_el, cats_el].spacing(2).width(Length::Fixed(w))
+            column![facts_el, cats_el]
+                .spacing(2)
+                .width(Length::Fixed(w))
         ]
         .spacing(SPACE_SM)
         .width(Length::Fixed(w)),
@@ -2487,7 +2523,11 @@ pub fn accent_menu<'a>(
                         row![
                             text("Personnalisé")
                                 .size(15)
-                                .color(if active { ui.ink() } else { ui.on_surface_variant() })
+                                .color(if active {
+                                    ui.ink()
+                                } else {
+                                    ui.on_surface_variant()
+                                })
                                 .width(Fill),
                             color_dot(
                                 ui,
@@ -2537,7 +2577,11 @@ pub fn accent_menu<'a>(
                         row![
                             text(preset.label())
                                 .size(15)
-                                .color(if active { ui.ink() } else { ui.on_surface_variant() })
+                                .color(if active {
+                                    ui.ink()
+                                } else {
+                                    ui.on_surface_variant()
+                                })
                                 .width(Fill),
                             color_dot(ui, swatch, 16.0),
                         ]
@@ -2575,7 +2619,11 @@ fn ink_dot(rgb: [u8; 3], on: bool, ui: UiTheme) -> Element<'static, Message> {
         .style(move |_t: &Theme| container::Style {
             background: Some(Background::Color(Color::from_rgb8(rgb[0], rgb[1], rgb[2]))),
             border: Border {
-                color: if on { ui.primary() } else { ui.outline_variant() },
+                color: if on {
+                    ui.primary()
+                } else {
+                    ui.outline_variant()
+                },
                 width: if on { 2.0 } else { 1.0 },
                 radius: RADIUS_FULL.into(),
             },
@@ -2624,7 +2672,11 @@ pub fn ink_menu<'a>(
                         ui.surface_container()
                     })),
                     border: Border {
-                        color: if on { ui.primary() } else { ui.outline_variant() },
+                        color: if on {
+                            ui.primary()
+                        } else {
+                            ui.outline_variant()
+                        },
                         width: 1.0,
                         radius: RADIUS_FULL.into(),
                     },
@@ -2640,9 +2692,7 @@ pub fn ink_menu<'a>(
             container(
                 row![
                     ink_dot(sample, custom || picker_open, ui),
-                    text("Personnalisé")
-                        .size(13)
-                        .color(ui.on_surface()),
+                    text("Personnalisé").size(13).color(ui.on_surface()),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -2741,10 +2791,7 @@ fn accent_picker<'a>(ui: UiTheme, cursor: (f32, f32)) -> Element<'a, Message> {
     column![
         mouse_area(square)
             .on_move(move |p| {
-                Message::AccentPoint(
-                    (p.x / side).clamp(0.0, 1.0),
-                    (p.y / side).clamp(0.0, 1.0),
-                )
+                Message::AccentPoint((p.x / side).clamp(0.0, 1.0), (p.y / side).clamp(0.0, 1.0))
             })
             .on_press(Message::AccentDrag(true))
             .on_release(Message::AccentDrag(false))
@@ -2797,7 +2844,11 @@ pub fn accent_swatch(
                 ui.surface_muted()
             })),
             border: Border {
-                color: if active { ui.accent() } else { ui.outline_variant() },
+                color: if active {
+                    ui.accent()
+                } else {
+                    ui.outline_variant()
+                },
                 width: if active { 2.0 } else { 1.0 },
                 radius: RADIUS_MD.into(),
             },
@@ -3081,44 +3132,61 @@ pub fn episode_card<'a>(
     narrow: bool,
     watched: Option<f32>,
 ) -> Element<'a, Message> {
-    let (iw, ih) = if narrow { (148.0, 84.0) } else { (240.0, 135.0) };
+    let (iw, ih) = if narrow {
+        (148.0, 84.0)
+    } else {
+        (240.0, 135.0)
+    };
     let poster: Element<'a, Message> = if let Some(handle) = still {
         framed_image(handle, iw, ih, RADIUS_MD, ui.surface_muted())
     } else {
-        container(text(format!("E{episode_num}")).size(18).color(ui.ink_muted()))
-            .width(Length::Fixed(iw))
-            .height(Length::Fixed(ih))
-            .center_x(Length::Fixed(iw))
-            .center_y(Length::Fixed(ih))
-            .style(move |_t: &Theme| container::Style {
-                background: Some(Background::Color(ui.surface_container_highest())),
-                border: Border {
-                    radius: RADIUS_MD.into(),
-                    ..Default::default()
-                },
+        container(
+            text(format!("E{episode_num}"))
+                .size(18)
+                .color(ui.ink_muted()),
+        )
+        .width(Length::Fixed(iw))
+        .height(Length::Fixed(ih))
+        .center_x(Length::Fixed(iw))
+        .center_y(Length::Fixed(ih))
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Color(ui.surface_container_highest())),
+            border: Border {
+                radius: RADIUS_MD.into(),
                 ..Default::default()
-            })
-            .into()
+            },
+            ..Default::default()
+        })
+        .into()
     };
     let art: Element<'a, Message> = if hovered {
         let on_surface = ui.inverse_on_surface();
         let surface = ui.inverse_surface();
         let mark_bg = Color::from_rgba(surface.r, surface.g, surface.b, surface.a * 0.55);
-        let mark_border = Color::from_rgba(on_surface.r, on_surface.g, on_surface.b, on_surface.a * 0.85);
-        let mark = container(crate::icons::icon(crate::icons::Icon::Play, 22.0, on_surface))
-            .width(Length::Fixed(40.0))
-            .height(Length::Fixed(40.0))
-            .center_x(Length::Fixed(40.0))
-            .center_y(Length::Fixed(40.0))
-            .style(move |_t: &Theme| container::Style {
-                background: Some(Background::Color(mark_bg)),
-                border: Border {
-                    radius: RADIUS_FULL.into(),
-                    color: mark_border,
-                    width: 1.0,
-                },
-                ..Default::default()
-            });
+        let mark_border = Color::from_rgba(
+            on_surface.r,
+            on_surface.g,
+            on_surface.b,
+            on_surface.a * 0.85,
+        );
+        let mark = container(crate::icons::icon(
+            crate::icons::Icon::Play,
+            22.0,
+            on_surface,
+        ))
+        .width(Length::Fixed(40.0))
+        .height(Length::Fixed(40.0))
+        .center_x(Length::Fixed(40.0))
+        .center_y(Length::Fixed(40.0))
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Color(mark_bg)),
+            border: Border {
+                radius: RADIUS_FULL.into(),
+                color: mark_border,
+                width: 1.0,
+            },
+            ..Default::default()
+        });
         stack![
             poster,
             container(mark)
@@ -3217,12 +3285,9 @@ pub fn season_bar<'a>(
     );
     let opener: Element<'a, Message> = mouse_area(
         container(
-            row![
-                mark,
-                text(label).size(16).color(ui.on_surface()),
-            ]
-            .spacing(SPACE_SM)
-            .align_y(Alignment::Center),
+            row![mark, text(label).size(16).color(ui.on_surface()),]
+                .spacing(SPACE_SM)
+                .align_y(Alignment::Center),
         )
         .padding(Padding::from([10, 14]))
         .width(Fill),
@@ -3252,7 +3317,12 @@ pub fn season_bar<'a>(
 }
 
 /// One row inside the open season menu.
-pub fn season_choice<'a>(ui: UiTheme, label: String, season: u32, active: bool) -> Element<'a, Message> {
+pub fn season_choice<'a>(
+    ui: UiTheme,
+    label: String,
+    season: u32,
+    active: bool,
+) -> Element<'a, Message> {
     let fg = ui.on_surface();
     mouse_area(
         container(text(label).size(15).color(fg))
@@ -3261,7 +3331,11 @@ pub fn season_choice<'a>(ui: UiTheme, label: String, season: u32, active: bool) 
             .style(move |_t: &Theme| container::Style {
                 background: Some(Background::Color(ui.surface_container())),
                 border: Border {
-                    color: if active { ui.primary() } else { Color::TRANSPARENT },
+                    color: if active {
+                        ui.primary()
+                    } else {
+                        Color::TRANSPARENT
+                    },
                     width: if active { 1.5 } else { 0.0 },
                     radius: RADIUS_MD.into(),
                 },
@@ -3331,25 +3405,21 @@ pub fn media_detail_page<'a>(
 
     let art: Element<'_, Message> = match poster {
         Some(h) => framed_image(h, poster_w, poster_h, radius_poster(), ui.surface_muted()),
-        None => container(
-            text("Pas d’affiche")
-                .size(13)
-                .color(ui.ink_muted()),
-        )
-        .width(Length::Fixed(poster_w))
-        .height(Length::Fixed(poster_h))
-        .center_x(Length::Fixed(poster_w))
-        .center_y(Length::Fixed(poster_h))
-        .style(move |_t: &Theme| container::Style {
-            background: Some(Background::Color(ui.surface_container_high())),
-            border: Border {
-                color: ui.outline_variant(),
-                width: 1.0,
-                radius: radius_poster(),
-            },
-            ..Default::default()
-        })
-        .into(),
+        None => container(text("Pas d’affiche").size(13).color(ui.ink_muted()))
+            .width(Length::Fixed(poster_w))
+            .height(Length::Fixed(poster_h))
+            .center_x(Length::Fixed(poster_w))
+            .center_y(Length::Fixed(poster_h))
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(ui.surface_container_high())),
+                border: Border {
+                    color: ui.outline_variant(),
+                    width: 1.0,
+                    radius: radius_poster(),
+                },
+                ..Default::default()
+            })
+            .into(),
     };
 
     let mut meta_bits: Vec<String> = Vec::new();
@@ -3376,18 +3446,18 @@ pub fn media_detail_page<'a>(
     if let Some(g) = genre.filter(|s| !s.is_empty()) {
         let budget = if narrow { 280.0 } else { 720.0 };
         info = info.push(
-            container(text(fit_one_line(g, budget, 16.0)).size(16).color(ui.on_surface()))
-                .width(Fill)
-                .height(Length::Fixed(22.0))
-                .clip(true),
+            container(
+                text(fit_one_line(g, budget, 16.0))
+                    .size(16)
+                    .color(ui.on_surface()),
+            )
+            .width(Fill)
+            .height(Length::Fixed(22.0))
+            .clip(true),
         );
     }
     if loading_meta {
-        info = info.push(
-            text("IMDb / OMDb…")
-                .size(12)
-                .color(ui.ink_muted()),
-        );
+        info = info.push(text("IMDb / OMDb…").size(12).color(ui.ink_muted()));
     }
 
     let mut action_els: Vec<Element<'_, Message>> = Vec::new();
@@ -3448,7 +3518,11 @@ pub fn media_detail_page<'a>(
                         background: Some(Background::Color(ui.surface_container())),
                         border: Border {
                             radius: radius_fab(),
-                            color: if on { ui.primary() } else { ui.outline_variant() },
+                            color: if on {
+                                ui.primary()
+                            } else {
+                                ui.outline_variant()
+                            },
                             width: if on { 1.5 } else { 1.0 },
                         },
                         ..Default::default()
@@ -3556,7 +3630,12 @@ pub fn media_detail_page<'a>(
         } else {
             "Synopsis indisponible pour ce titre."
         });
-    info = info.push(text(plot_text.to_string()).size(16).color(ui.ink_muted()).width(Fill));
+    info = info.push(
+        text(plot_text.to_string())
+            .size(16)
+            .color(ui.ink_muted())
+            .width(Fill),
+    );
     if let Some(note) = plot_note.as_deref() {
         info = info.push(text(note.to_string()).size(11).color(ui.ink_muted()));
     }
@@ -3728,11 +3807,19 @@ pub fn actor_page<'a>(
 ) -> Element<'a, Message> {
     let shown = card.map(|c| c.name.as_str()).unwrap_or(name);
     let mut body = Column::new().spacing(SPACE_MD).width(Fill);
-    let photo = card.and_then(|c| c.photo.as_deref()).and_then(&mut image_for);
+    let photo = card
+        .and_then(|c| c.photo.as_deref())
+        .and_then(&mut image_for);
     let art: Element<'a, Message> = if let Some(handle) = photo {
-        container(framed_image(handle, 140.0, 180.0, radius_poster(), ui.surface_muted()))
-            .center_x(Fill)
-            .into()
+        container(framed_image(
+            handle,
+            140.0,
+            180.0,
+            radius_poster(),
+            ui.surface_muted(),
+        ))
+        .center_x(Fill)
+        .into()
     } else {
         let letter = shown
             .chars()
@@ -3759,20 +3846,25 @@ pub fn actor_page<'a>(
         .into()
     };
     body = body.push(art);
-    body = body.push(
-        container(text(shown.to_string()).size(26))
-            .center_x(Fill),
-    );
+    body = body.push(container(text(shown.to_string()).size(26)).center_x(Fill));
     if let Some(known) = card.and_then(|c| c.known_for.as_deref()) {
         body = body.push(
-            container(text(known.to_string()).size(16).color(ui.on_surface_variant()))
-                .center_x(Fill),
+            container(
+                text(known.to_string())
+                    .size(16)
+                    .color(ui.on_surface_variant()),
+            )
+            .center_x(Fill),
         );
     }
     if loading {
         body = body.push(
-            container(text("Recherche des autres apparitions…").size(15).color(ui.ink_muted()))
-                .center_x(Fill),
+            container(
+                text("Recherche des autres apparitions…")
+                    .size(15)
+                    .color(ui.ink_muted()),
+            )
+            .center_x(Fill),
         );
     }
     body = body.push(section_heading(ui, "Autres apparitions"));

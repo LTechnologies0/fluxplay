@@ -13,24 +13,24 @@ mod images;
 mod metadata;
 mod names;
 mod network;
-mod translate;
-mod video_cache;
-mod wg_proxy;
-mod wg_tunnel;
 mod party;
 mod player_ui;
-mod qr;
 mod profile_io;
+mod qr;
 mod rune_motion;
 mod storage;
 mod theme;
+mod translate;
+mod video_cache;
 #[cfg(not(target_os = "android"))]
 mod video_stage;
+mod wg_proxy;
+mod wg_tunnel;
 
 #[cfg(target_os = "android")]
-mod android_intent;
-#[cfg(target_os = "android")]
 mod android_bridge;
+#[cfg(target_os = "android")]
+mod android_intent;
 
 use tracing_subscriber::EnvFilter;
 
@@ -130,9 +130,7 @@ fn init_tracing_android() {
             std::env::set_var("FLUXPLAY_FFMPEG_LOG", "verbose");
         }
     }
-    let verbose = full
-        || fluxplay_player::verbose_master()
-        || fluxplay_core::profiling_enabled();
+    let verbose = full || fluxplay_player::verbose_master() || fluxplay_core::profiling_enabled();
 
     // Keep android_logger below Trace — naga/wgpu use `log` and would flood logcat.
     let log_max = if verbose {

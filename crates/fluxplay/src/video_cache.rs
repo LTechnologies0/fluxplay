@@ -23,11 +23,10 @@ use std::time::Duration;
 
 use tokio::fs;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tracing;
 
 use crate::downloads;
-use fluxplay_providers::http_client;
 use fluxplay_core::models::MediaSource;
+use fluxplay_providers::http_client;
 
 /// Taille max du cache vidéo temporaire (défaut 10 Go). Au-delà, purge LRU.
 const MAX_CACHE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
@@ -43,6 +42,7 @@ const REQUEST_TIMEOUT_SECS: u64 = 30;
 
 /// État d'un téléchargement de cache en cours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum CacheState {
     /// Pas encore commencé.
     Idle,
@@ -59,8 +59,11 @@ pub enum CacheState {
 /// Entrée de cache pour une URL.
 #[derive(Debug, Clone)]
 pub struct CacheEntry {
+    /// État du cache.
+    #[allow(dead_code)]
     pub state: CacheState,
     /// Chemin du fichier sur disque (None si pas commencé).
+    #[allow(dead_code)]
     pub path: Option<PathBuf>,
     /// URL `file://` lisible par le player natif (Some quand le head est prêt).
     pub file_url: Option<String>,
@@ -101,6 +104,7 @@ impl VideoCache {
     }
 
     /// Répertoire du cache.
+    #[allow(dead_code)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -132,6 +136,7 @@ impl VideoCache {
     }
 
     /// Vérifie si une URL est complètement en cache (fichier .data présent).
+    #[allow(dead_code)]
     pub fn is_complete(&self, url: &str) -> bool {
         matches!(self.entry(url).state, CacheState::Complete)
     }
@@ -148,6 +153,7 @@ impl VideoCache {
 
     /// Taille totale actuelle du cache (octets). Asynchrone : évite le scan
     /// synchrone du répertoire sur le thread appelant.
+    #[allow(dead_code)]
     pub async fn total_size(&self) -> u64 {
         let Ok(mut entries) = fs::read_dir(&self.dir).await else {
             return 0;
@@ -248,7 +254,12 @@ pub enum CacheEvent {
     /// Le fichier est prêt à être lu (head disponible).
     Ready { url: String, file_url: String },
     /// Progression du téléchargement.
-    Progress { url: String, done: u64, total: Option<u64> },
+    #[allow(dead_code)]
+    Progress {
+        url: String,
+        done: u64,
+        total: Option<u64>,
+    },
     /// Échec du téléchargement.
     Failed { url: String, error: String },
 }
@@ -269,10 +280,7 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
             // Si déjà complet, on ne relance pas.
             if fs::try_exists(&data_path).await.unwrap_or(false) {
                 if let Some(file_url) = downloads::local_play_url(&data_path) {
-                    return CacheEvent::Ready {
-                        url,
-                        file_url,
-                    };
+                    return CacheEvent::Ready { url, file_url };
                 }
             }
 
@@ -280,15 +288,16 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
             // d'en construire un nouveau à chaque téléchargement — reqwest::Client
             // est coûteux à construire et destiné à être réutilisé pour la durée
             // de vie du programme.
-            let client = match http_client::app_http("FluxPlay/VideoCache", REQUEST_TIMEOUT_SECS as u64, true) {
-                Ok(c) => c,
-                Err(e) => {
-                    return CacheEvent::Failed {
-                        url,
-                        error: format!("client: {e}"),
-                    };
-                }
-            };
+            let client =
+                match http_client::app_http("FluxPlay/VideoCache", REQUEST_TIMEOUT_SECS, true) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return CacheEvent::Failed {
+                            url,
+                            error: format!("client: {e}"),
+                        };
+                    }
+                };
 
             // Récupère la taille totale si possible (Content-Length).
             let total = match client.head(&url).send().await {
@@ -297,15 +306,8 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
             };
 
             // 1) HEAD : télécharge les premiers HEAD_BYTES.
-            let head_done = download_range(
-                &client,
-                &url,
-                &part_path,
-                0,
-                HEAD_BYTES.saturating_sub(1),
-                total,
-            )
-            .await;
+            let head_done =
+                download_range(&client, &url, &part_path, 0, HEAD_BYTES.saturating_sub(1)).await;
 
             if head_done == 0 {
                 return CacheEvent::Failed {
@@ -319,7 +321,7 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
 
             // 2) Télécharge le reste en arrière-plan (depuis HEAD_BYTES jusqu'à la fin).
             let mut done = head_done;
-            let mut offset = HEAD_BYTES as u64;
+            let mut offset = HEAD_BYTES;
             loop {
                 // Vérifie si on a dépassé la taille totale.
                 if let Some(t) = total {
@@ -328,15 +330,7 @@ pub fn start_cache_download(url: String, _source: Option<MediaSource>) -> iced::
                     }
                 }
                 let end = offset.saturating_add(CHUNK_BYTES).saturating_sub(1);
-                let n = download_range(
-                    &client,
-                    &url,
-                    &part_path,
-                    offset,
-                    end,
-                    total,
-                )
-                .await;
+                let n = download_range(&client, &url, &part_path, offset, end).await;
                 if n == 0 {
                     break; // fin du flux ou erreur
                 }
@@ -372,11 +366,12 @@ async fn download_range(
     path: &Path,
     start: u64,
     end: u64,
-    total: Option<u64>,
 ) -> u64 {
     // `Content-Range` est un header de réponse HTTP (RFC 7233 §4.2), jamais de requête.
     // L'envoyer sur une requête `Range` est invalide et peut faire rejeter la requête par le serveur.
-    let mut req = client.get(url).header("Range", format!("bytes={start}-{end}"));
+    let req = client
+        .get(url)
+        .header("Range", format!("bytes={start}-{end}"));
     let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
@@ -404,6 +399,7 @@ async fn download_range(
     // Ouvre le fichier en lecture/écriture pour écrire à la bonne position.
     let mut file = match tokio::fs::OpenOptions::new()
         .create(true)
+        .truncate(true)
         .write(true)
         .read(true)
         .open(path)
@@ -431,6 +427,7 @@ async fn download_range(
 
 /// Prépare le cache pour une URL : lance le téléchargement si nécessaire.
 /// À appeler quand l'utilisateur clique sur "Lire".
+#[allow(dead_code)]
 pub fn ensure_cached(url: &str, source: Option<MediaSource>) -> iced::Task<CacheEvent> {
     if global().can_play(url) {
         return iced::Task::none();

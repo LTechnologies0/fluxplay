@@ -168,15 +168,23 @@ pub fn parse_profile(conf: &str) -> Result<Profile, String> {
                         match parse_net(token) {
                             Some(IpNet::V4(n)) if v4.is_none() => v4 = Some(n),
                             Some(IpNet::V6(n)) if v6.is_none() => v6 = Some(n),
-                            Some(n) => warn!(%n, "extra WireGuard Address ignored (one per family)"),
+                            Some(n) => {
+                                warn!(%n, "extra WireGuard Address ignored (one per family)")
+                            }
                             None => return Err(format!("Address invalide : {}", token.trim())),
                         }
                     }
                 }
                 // Non-IP entries are search domains (wg-quick semantics).
-                "dns" => dns.extend(value.split(',').filter_map(|t| t.trim().parse::<IpAddr>().ok())),
+                "dns" => dns.extend(
+                    value
+                        .split(',')
+                        .filter_map(|t| t.trim().parse::<IpAddr>().ok()),
+                ),
                 "mtu" => {
-                    let m: usize = value.parse().map_err(|_| format!("MTU invalide : {value}"))?;
+                    let m: usize = value
+                        .parse()
+                        .map_err(|_| format!("MTU invalide : {value}"))?;
                     if !(576..=9000).contains(&m) {
                         return Err(format!("MTU hors limites : {m}"));
                     }
@@ -197,10 +205,9 @@ pub fn parse_profile(conf: &str) -> Result<Profile, String> {
                     }
                     "allowedips" => {
                         for token in value.split(',').filter(|t| !t.trim().is_empty()) {
-                            p.3.push(
-                                parse_net(token)
-                                    .ok_or_else(|| format!("AllowedIPs invalide : {}", token.trim()))?,
-                            );
+                            p.3.push(parse_net(token).ok_or_else(|| {
+                                format!("AllowedIPs invalide : {}", token.trim())
+                            })?);
                         }
                     }
                     "persistentkeepalive" => {
@@ -306,9 +313,12 @@ fn custom_server_addrs(raw: &str) -> Vec<SocketAddr> {
     raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
         .filter(|t| !t.is_empty())
         .filter_map(|t| {
-            t.parse::<SocketAddr>()
-                .ok()
-                .or_else(|| t.trim_matches(['[', ']']).parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 53)))
+            t.parse::<SocketAddr>().ok().or_else(|| {
+                t.trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .ok()
+                    .map(|ip| SocketAddr::new(ip, 53))
+            })
         })
         .collect()
 }
@@ -336,18 +346,29 @@ impl TunnelDns {
         let net = fluxplay_providers::current_network_settings();
         let mut out: Vec<SocketAddr> = match net.dns_mode {
             DnsMode::Custom => custom_server_addrs(&net.dns_servers),
-            DnsMode::Doh => provider_ip(&net.doh_url).map(|ip| SocketAddr::new(ip, 53)).into_iter().collect(),
-            DnsMode::Dot => provider_ip(&net.dot_server).map(|ip| SocketAddr::new(ip, 53)).into_iter().collect(),
+            DnsMode::Doh => provider_ip(&net.doh_url)
+                .map(|ip| SocketAddr::new(ip, 53))
+                .into_iter()
+                .collect(),
+            DnsMode::Dot => provider_ip(&net.dot_server)
+                .map(|ip| SocketAddr::new(ip, 53))
+                .into_iter()
+                .collect(),
             DnsMode::System => Vec::new(),
         };
         out.extend(self.profile_dns.iter().map(|ip| SocketAddr::new(*ip, 53)));
         out.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53));
-        out.push(SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)), 53));
+        out.push(SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)),
+            53,
+        ));
         out.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)), 53));
         let mut seen = Vec::new();
-        out.retain(|s| self.reachable(s.ip()) && !seen.contains(s) && {
-            seen.push(*s);
-            true
+        out.retain(|s| {
+            self.reachable(s.ip()) && !seen.contains(s) && {
+                seen.push(*s);
+                true
+            }
         });
         out
     }
@@ -358,7 +379,10 @@ impl TunnelDns {
             return Ok(vec![ip]);
         }
         if host.is_empty() || host.len() > 253 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "nom d’hôte invalide"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "nom d’hôte invalide",
+            ));
         }
         if let Some((ips, until)) = self.cache.lock().ok().and_then(|c| c.get(&host).cloned()) {
             if until > Instant::now() {
@@ -373,11 +397,19 @@ impl TunnelDns {
                     return Ok(ips);
                 }
                 Ok(Ok(_)) => {
-                    last_err = io::Error::new(io::ErrorKind::NotFound, format!("aucune adresse pour {host}"))
+                    last_err = io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("aucune adresse pour {host}"),
+                    )
                 }
                 Ok(Err(e)) if e.kind() == io::ErrorKind::NotFound => return Err(e),
                 Ok(Err(e)) => last_err = e,
-                Err(_) => last_err = io::Error::new(io::ErrorKind::TimedOut, format!("DNS {server} : délai dépassé")),
+                Err(_) => {
+                    last_err = io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("DNS {server} : délai dépassé"),
+                    )
+                }
             }
             debug!(%server, error = %last_err, "tunnel DNS server failed");
         }
@@ -385,7 +417,9 @@ impl TunnelDns {
     }
 
     fn remember(&self, host: &str, ips: &[IpAddr], ttl: u32) {
-        let Ok(mut cache) = self.cache.lock() else { return };
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
         let now = Instant::now();
         if cache.len() >= DNS_CACHE_MAX {
             cache.retain(|_, (_, until)| *until > now);
@@ -398,9 +432,12 @@ impl TunnelDns {
     }
 
     async fn lookup(&self, server: SocketAddr, host: &str) -> io::Result<(Vec<IpAddr>, u32)> {
-        let mut stream = timeout(DNS_TIMEOUT, tokio_wireguard::TcpStream::connect(server, &self.iface))
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connexion DNS"))??;
+        let mut stream = timeout(
+            DNS_TIMEOUT,
+            tokio_wireguard::TcpStream::connect(server, &self.iface),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connexion DNS"))??;
         let mut ips = Vec::new();
         let mut ttl = u32::MAX;
         // IPv4 first: most IPTV CDNs and WireGuard exits are v4-only.
@@ -415,7 +452,9 @@ impl TunnelDns {
             let rnd = uuid::Uuid::new_v4();
             let id = u16::from_be_bytes([rnd.as_bytes()[0], rnd.as_bytes()[1]]);
             let query = build_dns_query(id, host, qtype)?;
-            stream.write_all(&(query.len() as u16).to_be_bytes()).await?;
+            stream
+                .write_all(&(query.len() as u16).to_be_bytes())
+                .await?;
             stream.write_all(&query).await?;
             let mut len = [0u8; 2];
             timeout(DNS_TIMEOUT, stream.read_exact(&mut len))
@@ -444,7 +483,10 @@ fn build_dns_query(id: u16, host: &str, qtype: u16) -> io::Result<Vec<u8>> {
     q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
     for label in host.split('.') {
         if label.is_empty() || label.len() > 63 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "nom d’hôte invalide"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "nom d’hôte invalide",
+            ));
         }
         q.push(label.len() as u8);
         q.extend_from_slice(label.as_bytes());
@@ -476,7 +518,12 @@ fn parse_dns_answer(buf: &[u8], id: u16) -> io::Result<(Vec<IpAddr>, u32)> {
     }
     match buf[3] & 0x0F {
         0 => {}
-        3 => return Err(io::Error::new(io::ErrorKind::NotFound, "domaine inexistant (NXDOMAIN)")),
+        3 => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "domaine inexistant (NXDOMAIN)",
+            ))
+        }
         rcode => return Err(io::Error::other(format!("erreur DNS rcode {rcode}"))),
     }
     let qd = u16::from_be_bytes([buf[4], buf[5]]) as usize;
@@ -497,7 +544,9 @@ fn parse_dns_answer(buf: &[u8], id: u16) -> io::Result<(Vec<IpAddr>, u32)> {
         let data = buf.get(pos..pos + rdlen).ok_or_else(bad)?;
         pos += rdlen;
         match (rtype, rdlen) {
-            (1, 4) => ips.push(IpAddr::V4(Ipv4Addr::new(data[0], data[1], data[2], data[3]))),
+            (1, 4) => ips.push(IpAddr::V4(Ipv4Addr::new(
+                data[0], data[1], data[2], data[3],
+            ))),
             (28, 16) => {
                 let mut o = [0u8; 16];
                 o.copy_from_slice(data);
@@ -552,7 +601,9 @@ impl WgProxy {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|e| format!("port proxy local : {e}"))?;
-        let addr = listener.local_addr().map_err(|e| format!("port proxy local : {e}"))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| format!("port proxy local : {e}"))?;
         let user = "fluxplay".to_string();
         let pass = uuid::Uuid::new_v4().simple().to_string();
         let basic = format!(
@@ -578,7 +629,10 @@ impl WgProxy {
 
     /// For reqwest (`socks5h` = hostname resolved by the proxy, inside the tunnel).
     pub fn socks_url(&self) -> String {
-        format!("socks5h://{}:{}@{}", self.ctx.user, self.ctx.pass, self.addr)
+        format!(
+            "socks5h://{}:{}@{}",
+            self.ctx.user, self.ctx.pass, self.addr
+        )
     }
 
     /// For FFmpeg / mpv `http_proxy`.
@@ -610,8 +664,17 @@ impl Drop for WgProxy {
 /// Wait for a completed handshake (proof both sides hold the right keys and PSK).
 /// Traffic to an address the peer routes makes boringtun initiate it.
 async fn probe(iface: &Interface, dns: &TunnelDns, profile: &Profile) -> Result<(), String> {
-    let routed = |ip: IpAddr| profile.peers.iter().any(|p| p.allowed_ips.iter().any(|n| n.contains(&ip)));
-    let mut targets: Vec<SocketAddr> = dns.servers().into_iter().filter(|s| routed(s.ip())).collect();
+    let routed = |ip: IpAddr| {
+        profile
+            .peers
+            .iter()
+            .any(|p| p.allowed_ips.iter().any(|n| n.contains(&ip)))
+    };
+    let mut targets: Vec<SocketAddr> = dns
+        .servers()
+        .into_iter()
+        .filter(|s| routed(s.ip()))
+        .collect();
     targets.extend(
         profile
             .peers
@@ -622,7 +685,9 @@ async fn probe(iface: &Interface, dns: &TunnelDns, profile: &Profile) -> Result<
             .map(|ip| SocketAddr::new(ip, 443)),
     );
     targets.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 443));
-    let target = targets.into_iter().find(|t| routed(t.ip()) && dns.reachable(t.ip()));
+    let target = targets
+        .into_iter()
+        .find(|t| routed(t.ip()) && dns.reachable(t.ip()));
     let Some(target) = target else {
         return Err("AllowedIPs ne couvre aucune adresse joignable par l’interface".into());
     };
@@ -630,7 +695,11 @@ async fn probe(iface: &Interface, dns: &TunnelDns, profile: &Profile) -> Result<
     let kick = {
         let iface = iface.clone();
         tokio::spawn(async move {
-            let _ = timeout(HANDSHAKE_PROBE, tokio_wireguard::TcpStream::connect(target, &iface)).await;
+            let _ = timeout(
+                HANDSHAKE_PROBE,
+                tokio_wireguard::TcpStream::connect(target, &iface),
+            )
+            .await;
         })
     };
     let deadline = Instant::now() + HANDSHAKE_PROBE;
@@ -711,14 +780,28 @@ async fn serve_client(sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
     }
 }
 
-async fn connect_upstream(ctx: &Ctx, host: &str, port: u16) -> io::Result<tokio_wireguard::TcpStream> {
+async fn connect_upstream(
+    ctx: &Ctx,
+    host: &str,
+    port: u16,
+) -> io::Result<tokio_wireguard::TcpStream> {
     let ips = ctx.dns.resolve(host).await?;
     let mut last = io::Error::other(format!("aucune adresse utilisable pour {host}"));
     for ip in ips.into_iter().filter(|ip| ctx.dns.reachable(*ip)) {
-        match timeout(CONNECT_TIMEOUT, tokio_wireguard::TcpStream::connect(SocketAddr::new(ip, port), &ctx.iface)).await {
+        match timeout(
+            CONNECT_TIMEOUT,
+            tokio_wireguard::TcpStream::connect(SocketAddr::new(ip, port), &ctx.iface),
+        )
+        .await
+        {
             Ok(Ok(s)) => return Ok(s),
             Ok(Err(e)) => last = e,
-            Err(_) => last = io::Error::new(io::ErrorKind::TimedOut, format!("{ip}:{port} : délai dépassé")),
+            Err(_) => {
+                last = io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{ip}:{port} : délai dépassé"),
+                )
+            }
         }
     }
     Err(last)
@@ -768,7 +851,8 @@ async fn serve_socks5(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
             sock.read_exact(&mut l).await?;
             let mut name = vec![0u8; l[0] as usize];
             sock.read_exact(&mut name).await?;
-            String::from_utf8(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "nom SOCKS"))?
+            String::from_utf8(name)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "nom SOCKS"))?
         }
         4 => {
             let mut a = [0u8; 16];
@@ -843,7 +927,10 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 return Ok(i + 4);
             }
             if buf.len() > MAX_HEAD {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "en-têtes trop longs"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "en-têtes trop longs",
+                ));
             }
         }
     })
@@ -855,7 +942,8 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
+    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
+    else {
         return http_error(&mut sock, "400 Bad Request", "").await;
     };
     let headers: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
@@ -866,7 +954,8 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
         })
     };
 
-    let authorized = header("proxy-authorization").is_some_and(|v| ct_eq(v.as_bytes(), ctx.basic.as_bytes()));
+    let authorized =
+        header("proxy-authorization").is_some_and(|v| ct_eq(v.as_bytes(), ctx.basic.as_bytes()));
     if !authorized {
         return http_error(
             &mut sock,
@@ -882,7 +971,8 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
         };
         return match connect_upstream(ctx, &host, port).await {
             Ok(mut upstream) => {
-                sock.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?;
+                sock.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await?;
                 if !rest.is_empty() {
                     upstream.write_all(&rest).await?;
                 }
@@ -890,7 +980,11 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
             }
             Err(e) => {
                 debug!(%host, port, error = %e, "CONNECT through tunnel failed");
-                let status = if e.kind() == io::ErrorKind::TimedOut { "504 Gateway Timeout" } else { "502 Bad Gateway" };
+                let status = if e.kind() == io::ErrorKind::TimedOut {
+                    "504 Gateway Timeout"
+                } else {
+                    "502 Bad Gateway"
+                };
                 http_error(&mut sock, status, "").await
             }
         };
@@ -944,7 +1038,11 @@ async fn serve_http(mut sock: TcpStream, ctx: &Ctx) -> io::Result<()> {
         }
         Err(e) => {
             debug!(%host, port, error = %e, "HTTP request through tunnel failed");
-            let status = if e.kind() == io::ErrorKind::TimedOut { "504 Gateway Timeout" } else { "502 Bad Gateway" };
+            let status = if e.kind() == io::ErrorKind::TimedOut {
+                "504 Gateway Timeout"
+            } else {
+                "502 Bad Gateway"
+            };
             http_error(&mut sock, status, "").await
         }
     }
@@ -983,7 +1081,10 @@ PersistentKeepalive = 25
     #[test]
     fn rejects_incomplete_profiles() {
         assert!(parse_profile(&PROFILE.replace("Endpoint = 162.159.192.1:2408", "")).is_err());
-        assert!(parse_profile(&PROFILE.replace("Endpoint = 162.159.192.1:2408", "Endpoint = host:1")).is_err());
+        assert!(parse_profile(
+            &PROFILE.replace("Endpoint = 162.159.192.1:2408", "Endpoint = host:1")
+        )
+        .is_err());
         assert!(parse_profile(&PROFILE.replace("PublicKey = bmXOC", "PublicKey = AAA")).is_err());
         assert!(parse_profile("[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/32\n").is_err());
     }
@@ -1006,17 +1107,32 @@ PersistentKeepalive = 25
         assert_eq!(ips.len(), 2);
         assert_eq!(ttl, 60);
         r[3] = 0x83;
-        assert_eq!(parse_dns_answer(&r, 0x1234).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            parse_dns_answer(&r, 0x1234).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
         assert!(parse_dns_answer(&r[..20], 0x1234).is_err());
     }
 
     #[test]
     fn provider_ips() {
-        assert_eq!(provider_ip("https://cloudflare-dns.com/dns-query"), Some(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
-        assert_eq!(provider_ip("https://9.9.9.11/dns-query"), Some(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 11))));
-        assert_eq!(provider_ip("tls://[2620:fe::fe]:853"), "2620:fe::fe".parse().ok());
+        assert_eq!(
+            provider_ip("https://cloudflare-dns.com/dns-query"),
+            Some(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)))
+        );
+        assert_eq!(
+            provider_ip("https://9.9.9.11/dns-query"),
+            Some(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 11)))
+        );
+        assert_eq!(
+            provider_ip("tls://[2620:fe::fe]:853"),
+            "2620:fe::fe".parse().ok()
+        );
         assert_eq!(provider_ip("dns.example.net"), None);
-        assert_eq!(split_authority("[::1]:8080", 80), Some(("::1".into(), 8080)));
+        assert_eq!(
+            split_authority("[::1]:8080", 80),
+            Some(("::1".into(), 8080))
+        );
         assert_eq!(split_authority("host", 80), Some(("host".into(), 80)));
     }
 }

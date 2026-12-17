@@ -82,9 +82,12 @@ pub fn validate_downloads_dir(custom: &str) -> Result<String, String> {
     }
     let dir = downloads_dir(custom);
     if !dir.is_absolute() {
-        return Err(format!("Chemin absolu requis (ex. /home/…/Films) : {custom}"));
+        return Err(format!(
+            "Chemin absolu requis (ex. /home/…/Films) : {custom}"
+        ));
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer {} : {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Impossible de créer {} : {e}", dir.display()))?;
     let probe = dir.join(".fluxplay-write-test");
     std::fs::write(&probe, b"")
         .map_err(|e| format!("Dossier non inscriptible {} : {e}", dir.display()))?;

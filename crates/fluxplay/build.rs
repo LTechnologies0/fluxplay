@@ -77,11 +77,8 @@ fn discover_lib_dir() -> Option<PathBuf> {
         let p = PathBuf::from(c);
         if p.join("libmpv.so").exists()
             || std::fs::read_dir(&p).ok().is_some_and(|rd| {
-                rd.flatten().any(|e| {
-                    e.file_name()
-                        .to_string_lossy()
-                        .starts_with("libmpv.so")
-                })
+                rd.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with("libmpv.so"))
             })
         {
             return Some(p);

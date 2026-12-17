@@ -110,6 +110,22 @@ jobs:
         run: |
           chmod +x scripts/bundle-ffmpeg.sh
           scripts/bundle-ffmpeg.sh "target/${{ matrix.target }}/release/${{ matrix.bin }}"
+
+      - name: Verify bundled native libs resolve (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          BIN="target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          echo "== ldd check =="
+          LD_LIBRARY_PATH="target/${{ matrix.target }}/release/lib" ldd "$BIN" | grep -E 'libmpv|libavcodec|libavformat|libavutil|libswscale|libswresample' || true
+          echo "== missing shared library check =="
+          if LD_LIBRARY_PATH="target/${{ matrix.target }}/release/lib" ldd "$BIN" | grep -q 'not found'; then
+            echo "::error::missing shared library dependency in bundled libs"
+            exit 1
+          fi
+          if [[ -d "target/${{ matrix.target }}/release/lib" ]]; then
+            echo "== bundled libs =="
+            ls -1h "target/${{ matrix.target }}/release/lib/"
+          fi
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -135,6 +151,16 @@ jobs:
           Get-FileHash "dist/${{ matrix.artifact }}.zip" -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  ${{ matrix.artifact }}.zip" } |
             Set-Content "dist/${{ matrix.artifact }}.zip.sha256"
+
+      - name: Verify libmpv-2.dll bundled (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dll = Join-Path "dist/${{ matrix.artifact }}" "libmpv-2.dll"
+          if (-not (Test-Path $dll -PathType Leaf)) {
+            Write-Error "libmpv-2.dll not bundled next to fluxplay.exe"
+            exit 1
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

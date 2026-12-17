@@ -119,7 +119,10 @@ const KNOWN: &[Known] = &[
         name: "Celluloid",
         bins: &["celluloid"],
         flatpaks: &["io.github.celluloid_player.Celluloid"],
-        desktops: &["io.github.celluloid_player.Celluloid.desktop", "celluloid.desktop"],
+        desktops: &[
+            "io.github.celluloid_player.Celluloid.desktop",
+            "celluloid.desktop",
+        ],
         dialect: Dialect::Celluloid,
     },
     Known {
@@ -251,7 +254,11 @@ fn find_bin(bin: &str) -> Option<PathBuf> {
     if let Some(h) = home() {
         dirs.push(h.join(".local/bin"));
     }
-    let exe = if cfg!(windows) { format!("{bin}.exe") } else { bin.to_string() };
+    let exe = if cfg!(windows) {
+        format!("{bin}.exe")
+    } else {
+        bin.to_string()
+    };
     dirs.into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
 }
 
@@ -416,7 +423,11 @@ fn mimeapps_default(mime: &str) -> Option<String> {
         files.push(c.join("mimeapps.list"));
     }
     files.push(PathBuf::from("/etc/xdg/mimeapps.list"));
-    files.extend(applications_dirs().into_iter().map(|d| d.join("mimeapps.list")));
+    files.extend(
+        applications_dirs()
+            .into_iter()
+            .map(|d| d.join("mimeapps.list")),
+    );
     for f in files {
         let Ok(text) = std::fs::read_to_string(&f) else {
             continue;
@@ -472,7 +483,9 @@ fn known_player(k: &Known) -> Option<ExternalPlayer> {
             _ => None,
         }?;
         let bundle = PathBuf::from(format!("/Applications/{app}.app"));
-        return bundle.is_dir().then(|| base(false, Launch::MacApp(app.into())));
+        return bundle
+            .is_dir()
+            .then(|| base(false, Launch::MacApp(app.into())));
     }
     None
 }
@@ -510,7 +523,9 @@ fn detect_uncached() -> Vec<ExternalPlayer> {
     if let Some(id) = os_default_desktop_id() {
         let known_idx = KNOWN.iter().position(|k| {
             k.desktops.contains(&id.as_str())
-                || k.flatpaks.iter().any(|f| id.strip_suffix(".desktop") == Some(f))
+                || k.flatpaks
+                    .iter()
+                    .any(|f| id.strip_suffix(".desktop") == Some(f))
         });
         let pos = known_idx.and_then(|i| out.iter().position(|p| p.id == KNOWN[i].id));
         match pos {
@@ -640,7 +655,13 @@ fn command_line(player: &ExternalPlayer, url: &str, o: &ExternalLaunch<'_>) -> R
         }
         Launch::Desktop(template) => template
             .iter()
-            .map(|t| if t == "{url}" { url.to_string() } else { t.clone() })
+            .map(|t| {
+                if t == "{url}" {
+                    url.to_string()
+                } else {
+                    t.clone()
+                }
+            })
             .collect(),
         Launch::MacApp(app) => {
             let mut v = vec!["open".into(), "-a".into(), app.clone(), url.to_string()];
@@ -661,7 +682,10 @@ fn command_line(player: &ExternalPlayer, url: &str, o: &ExternalLaunch<'_>) -> R
 /// Start `player` detached on `url`. The process is reaped on a background thread.
 pub fn launch_external(player: &ExternalPlayer, url: &str, o: &ExternalLaunch<'_>) -> Result<()> {
     // Players read a plain path reliably; `file://` wants percent-encoding.
-    let target = url.strip_prefix("file://").filter(|p| p.starts_with('/')).unwrap_or(url);
+    let target = url
+        .strip_prefix("file://")
+        .filter(|p| p.starts_with('/'))
+        .unwrap_or(url);
     let argv = command_line(player, target, o)?;
     let (prog, rest) = argv
         .split_first()
@@ -711,7 +735,12 @@ mod tests {
             vec!["/opt/My Player/run", "--x", "a\"b", "{url}"]
         );
         assert!(exec_template("gwenview %F").is_none());
-        assert!(exec_template("vlc --started-from-file %U %i %c").unwrap().len() == 3);
+        assert!(
+            exec_template("vlc --started-from-file %U %i %c")
+                .unwrap()
+                .len()
+                == 3
+        );
     }
 
     #[test]
@@ -735,7 +764,9 @@ mod tests {
         let vlc = dialect_args(Dialect::Vlc, &o);
         assert!(vlc.contains(&"--http-user-agent=IPTVSmartersPlayer".to_string()));
         assert!(vlc.contains(&"--http-referrer=http://x/Evil: 1".to_string()));
-        assert!(dialect_args(Dialect::Celluloid, &o).contains(&"--mpv-force-media-title=TF1".into()));
+        assert!(
+            dialect_args(Dialect::Celluloid, &o).contains(&"--mpv-force-media-title=TF1".into())
+        );
         assert!(dialect_args(Dialect::Plain, &o).is_empty());
     }
 }

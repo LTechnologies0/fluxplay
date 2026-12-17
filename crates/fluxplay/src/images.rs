@@ -248,10 +248,13 @@ impl ImageCache {
         let until = now + URL_SOFT_FAIL;
         self.soft_fail.insert(url.clone(), until);
         if let Some(host) = host_key(&url) {
-            let entry = self.host_circuit.entry(host.clone()).or_insert(HostCircuit {
-                fails: 0,
-                cool_until: None,
-            });
+            let entry = self
+                .host_circuit
+                .entry(host.clone())
+                .or_insert(HostCircuit {
+                    fails: 0,
+                    cool_until: None,
+                });
             if entry.cool_until.is_some_and(|t| Instant::now() < t) {
                 return;
             }
@@ -329,8 +332,8 @@ fn shared_http() -> reqwest::Client {
             "IPTVSmartersPlayer",
             Duration::from_secs(15),
             Duration::from_secs(6),
-            true,  // no_proxy — portals/CDNs reject Tor exit IPs
-            true,  // gzip — images are not Range requests
+            true, // no_proxy — portals/CDNs reject Tor exit IPs
+            true, // gzip — images are not Range requests
             &net,
         )
         .unwrap_or_else(|_| {
@@ -588,7 +591,10 @@ pub async fn fetch_image_bytes(
                 return Err((url, format!("HTTP {status}")));
             }
         }
-        if resp.content_length().is_some_and(|n| n > MAX_IMAGE_BYTES as u64) {
+        if resp
+            .content_length()
+            .is_some_and(|n| n > MAX_IMAGE_BYTES as u64)
+        {
             warn!(url = %fluxplay_providers::redact_urls(&url), "image too large");
             return Err((url, "image too large".into()));
         }
@@ -707,11 +713,7 @@ pub(crate) fn downscale_for_ui(bytes: Vec<u8>, edge_px: u32) -> Vec<u8> {
     } else {
         image::ImageFormat::Jpeg
     };
-    if resized
-        .write_to(&mut Cursor::new(&mut out), format)
-        .is_ok()
-        && out.len() >= 64
-    {
+    if resized.write_to(&mut Cursor::new(&mut out), format).is_ok() && out.len() >= 64 {
         return out;
     }
     if format != image::ImageFormat::Png {

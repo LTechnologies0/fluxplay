@@ -16,8 +16,8 @@ use fluxplay_player::{
     install_video_stage, yuv_to_rgb_coeffs, ColorMatrix, FrameData, GpuStage, PixelLayout,
     VideoFrame,
 };
-use iced::widget::shader::{self, Viewport};
 use iced::wgpu;
+use iced::widget::shader::{self, Viewport};
 use iced::{mouse, Element, Length, Rectangle};
 
 /// Frames waiting for the render thread, and uploaded ones going back to the
@@ -387,7 +387,13 @@ impl StagePipeline {
         }
     }
 
-    fn create_picture(&self, device: &wgpu::Device, layout: PixelLayout, w: u32, h: u32) -> Picture {
+    fn create_picture(
+        &self,
+        device: &wgpu::Device,
+        layout: PixelLayout,
+        w: u32,
+        h: u32,
+    ) -> Picture {
         let (y_format, uv_format) = plane_formats(layout);
         let (y_size, uv_size) = plane_sizes(layout, w, h);
         let texture = |size, format| {
@@ -497,7 +503,12 @@ fn stage_params(
     } else if p.full_range {
         [0.0, 1.0 / max, 128.0 * unit, 1.0 / max]
     } else {
-        [16.0 * unit, 1.0 / (219.0 * unit), 128.0 * unit, 1.0 / (224.0 * unit)]
+        [
+            16.0 * unit,
+            1.0 / (219.0 * unit),
+            128.0 * unit,
+            1.0 / (224.0 * unit),
+        ]
     };
     let floats: [f32; 20] = {
         let c = yuv_to_rgb_coeffs(p.matrix);
@@ -603,7 +614,8 @@ mod export {
         use wgpu::hal::api::Vulkan;
 
         const NVIDIA: u32 = 0x10de;
-        const HANDLE: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+        const HANDLE: vk::ExternalMemoryHandleTypeFlags =
+            vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
         /// `copy_buffer_to_texture` needs 256-byte aligned rows.
         const ROW_ALIGN: u32 = 256;
 
@@ -620,7 +632,9 @@ mod export {
             let mut id = vk::PhysicalDeviceIDProperties::default();
             let vendor = {
                 let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
-                unsafe { instance.get_physical_device_properties2(hal.raw_physical_device(), &mut props) };
+                unsafe {
+                    instance.get_physical_device_properties2(hal.raw_physical_device(), &mut props)
+                };
                 props.properties.vendor_id
             };
             (vendor == NVIDIA).then_some(id.device_uuid)
@@ -650,8 +664,9 @@ mod export {
                 let hal = unsafe { device.as_hal::<Vulkan>() }?;
                 let raw = hal.raw_device();
                 let instance = hal.shared_instance().raw_instance();
-                let props =
-                    unsafe { instance.get_physical_device_memory_properties(hal.raw_physical_device()) };
+                let props = unsafe {
+                    instance.get_physical_device_memory_properties(hal.raw_physical_device())
+                };
                 let fd_api = ash::khr::external_memory_fd::Device::new(instance, raw);
                 let free = |r: &Raw| unsafe {
                     raw.destroy_buffer(r.buffer, None);
@@ -693,7 +708,14 @@ mod export {
                     )
                 })
                 .collect();
-            tracing::info!(count, width, height, ?layout, pitch, "GPU video stage: exported frame slots");
+            tracing::info!(
+                count,
+                width,
+                height,
+                ?layout,
+                pitch,
+                "GPU video stage: exported frame slots"
+            );
             Some(fluxplay_player::ExportedSlots {
                 slots: Arc::new(SlotBuffers { buffers }),
                 fds,
@@ -738,10 +760,14 @@ mod export {
                 return None;
             };
             let r = Raw { buffer, memory };
-            let fd = unsafe { raw.bind_buffer_memory(buffer, memory, 0) }.ok().and_then(|()| {
-                let get = vk::MemoryGetFdInfoKHR::default().memory(memory).handle_type(HANDLE);
-                unsafe { fd_api.get_memory_fd(&get) }.ok()
-            });
+            let fd = unsafe { raw.bind_buffer_memory(buffer, memory, 0) }
+                .ok()
+                .and_then(|()| {
+                    let get = vk::MemoryGetFdInfoKHR::default()
+                        .memory(memory)
+                        .handle_type(HANDLE);
+                    unsafe { fd_api.get_memory_fd(&get) }.ok()
+                });
             match fd {
                 Some(fd) if fd >= 0 => Some((r, unsafe { OwnedFd::from_raw_fd(fd) }, req.size)),
                 _ => {
@@ -762,7 +788,14 @@ mod tests {
 
     fn params(info: PictureInfo, bw: f32, bh: f32, aspect: Option<f32>) -> ([f32; 20], [u32; 4]) {
         let bytes = stage_params(&info, bw, bh, aspect, false).expect("visible");
-        let word = |i: usize| [bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]];
+        let word = |i: usize| {
+            [
+                bytes[i * 4],
+                bytes[i * 4 + 1],
+                bytes[i * 4 + 2],
+                bytes[i * 4 + 3],
+            ]
+        };
         let floats = std::array::from_fn(|i| f32::from_le_bytes(word(i)));
         let ints = std::array::from_fn(|i| u32::from_le_bytes(word(20 + i)));
         (floats, ints)
@@ -782,25 +815,55 @@ mod tests {
     #[test]
     fn letterbox_keeps_display_aspect() {
         // 16:9 picture in a 4:3 stage → bars top and bottom.
-        let (f, _) = params(info(PixelLayout::Nv12, 1920, 1080, (1, 1)), 1600.0, 1200.0, None);
+        let (f, _) = params(
+            info(PixelLayout::Nv12, 1920, 1080, (1, 1)),
+            1600.0,
+            1200.0,
+            None,
+        );
         assert_eq!((f[0], f[2]), (-1.0, 1.0));
         assert!((f[1] - 900.0 / 1200.0).abs() < 1e-6 && f[3] == -f[1]);
         // Anamorphic PAL DVD (720×576, SAR 64:45) fills a 16:9 stage.
-        let (f, _) = params(info(PixelLayout::Nv12, 720, 576, (64, 45)), 1920.0, 1080.0, None);
+        let (f, _) = params(
+            info(PixelLayout::Nv12, 720, 576, (64, 45)),
+            1920.0,
+            1080.0,
+            None,
+        );
         assert_eq!((f[1], f[2]), (1.0, 1.0));
         // A forced 4:3 pillarboxes the same stage.
-        let (f, _) = params(info(PixelLayout::Nv12, 1920, 1080, (1, 1)), 1920.0, 1080.0, Some(4.0 / 3.0));
+        let (f, _) = params(
+            info(PixelLayout::Nv12, 1920, 1080, (1, 1)),
+            1920.0,
+            1080.0,
+            Some(4.0 / 3.0),
+        );
         assert_eq!(f[2], 1440.0 / 1920.0);
         // libmpv RGBA already carries the forced aspect.
-        let (f, i) = params(info(PixelLayout::Rgba, 1920, 1080, (1, 1)), 1920.0, 1080.0, Some(4.0 / 3.0));
+        let (f, i) = params(
+            info(PixelLayout::Rgba, 1920, 1080, (1, 1)),
+            1920.0,
+            1080.0,
+            Some(4.0 / 3.0),
+        );
         assert_eq!((f[2], i[0]), (1.0, 1));
     }
 
     #[test]
     fn kernel_widens_when_downscaling_only() {
-        let (f, _) = params(info(PixelLayout::Nv12, 3840, 2160, (1, 1)), 1920.0, 1080.0, None);
+        let (f, _) = params(
+            info(PixelLayout::Nv12, 3840, 2160, (1, 1)),
+            1920.0,
+            1080.0,
+            None,
+        );
         assert_eq!((f[8], f[10]), (2.0, 4.0));
-        let (f, _) = params(info(PixelLayout::Nv12, 1280, 720, (1, 1)), 2560.0, 1440.0, None);
+        let (f, _) = params(
+            info(PixelLayout::Nv12, 1280, 720, (1, 1)),
+            2560.0,
+            1440.0,
+            None,
+        );
         assert_eq!((f[8], f[10]), (1.0, 2.0));
     }
 
@@ -841,7 +904,9 @@ mod gpu_tests {
             backends: wgpu::Backends::VULKAN,
             ..Default::default()
         });
-        let want = std::env::var("FLUXPLAY_GPU").unwrap_or_else(|_| "nvidia".into()).to_lowercase();
+        let want = std::env::var("FLUXPLAY_GPU")
+            .unwrap_or_else(|_| "nvidia".into())
+            .to_lowercase();
         let mut adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN);
         let pick = adapters
             .iter()
@@ -849,7 +914,9 @@ mod gpu_tests {
             .unwrap_or(0);
         let adapter = adapters.swap_remove(pick);
         let info = adapter.get_info();
-        let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
         let (device, queue) = rt
             .block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("stage test"),
@@ -904,7 +971,10 @@ mod gpu_tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("{clip}: no {} frame in 8 s ({seen} other frames)", if gpu { "zero-copy" } else { "CPU" });
+        panic!(
+            "{clip}: no {} frame in 8 s ({seen} other frames)",
+            if gpu { "zero-copy" } else { "CPU" }
+        );
     }
 
     fn render(
@@ -977,8 +1047,12 @@ mod gpu_tests {
             size,
         );
         queue.submit(Some(encoder.finish()));
-        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         let mapped = readback.slice(..).get_mapped_range();
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h as usize {
@@ -990,7 +1064,10 @@ mod gpu_tests {
     fn assert_near(px: &[u8], x: u32, y: u32, w: u32, want: [u8; 3], what: &str) {
         let i = ((y * w + x) * 4) as usize;
         let got = &px[i..i + 3];
-        let ok = got.iter().zip(want).all(|(&g, e)| (g as i32 - e as i32).abs() <= TOLERANCE);
+        let ok = got
+            .iter()
+            .zip(want)
+            .all(|(&g, e)| (g as i32 - e as i32).abs() <= TOLERANCE);
         assert!(ok, "{what} at ({x},{y}): got {got:?}, want {want:?}");
     }
 
@@ -1044,7 +1121,12 @@ mod gpu_tests {
         let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
         let after = stat.rsplit_once(')').map(|(_, rest)| rest).unwrap_or("");
         let fields: Vec<&str> = after.split_whitespace().collect();
-        let ticks = |i: usize| fields.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let ticks = |i: usize| {
+            fields
+                .get(i)
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
         (ticks(11) + ticks(12)) / 100.0
     }
 
@@ -1114,7 +1196,10 @@ mod gpu_tests {
         let clip = "/tmp/fluxplay-stage-4k10.mp4";
         let secs = 8;
         let (device, queue, _) = gpu();
-        assert!(!is_ready(), "run this test alone: the stage must not be installed yet");
+        assert!(
+            !is_ready(),
+            "run this test alone: the stage must not be installed yet"
+        );
 
         // Legacy: scaled RGBA from the decoder, uploaded into a texture.
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1185,6 +1270,9 @@ mod gpu_tests {
             per(legacy_cpu),
             per(stage_cpu)
         );
-        assert!(stage_frames as f64 >= secs as f64 * 25.0 * 0.9, "stage dropped frames");
+        assert!(
+            stage_frames as f64 >= secs as f64 * 25.0 * 0.9,
+            "stage dropped frames"
+        );
     }
 }

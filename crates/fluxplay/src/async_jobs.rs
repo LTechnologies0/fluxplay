@@ -49,7 +49,6 @@ impl JobProgress {
             self.total.load(Ordering::Relaxed),
         )
     }
-
 }
 
 /// Process-wide job meters (UI reads snapshots; workers bump atomics).
@@ -78,7 +77,6 @@ impl JobMeters {
     pub fn browse_gen(&self) -> u64 {
         self.browse_gen.load(Ordering::Relaxed)
     }
-
 }
 
 /// Run CPU-bound work on Tokio's blocking pool.

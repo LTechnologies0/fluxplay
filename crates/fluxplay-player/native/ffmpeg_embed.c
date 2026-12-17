@@ -42,7 +42,15 @@ typedef struct CUstream_st *CUstream;
 typedef struct CUextMemory_st *CUexternalMemory;
 typedef struct { char bytes[16]; } CUuuid;
 #define CUDA_VERSION 12000
-#include <libavutil/hwcontext_cuda.h>
+/* hwcontext_cuda.h est volontairement NON inclus : il exige les types CUDA
+ * (CUarray, CUDA_ARRAY3D_DESCRIPTOR, …) de cuda.h, que nous ne chargeons pas
+ * à la build (nous résolvons libcuda.so.1 par dlopen à l'exécution).
+ * On définit AVCUDADeviceContext nous-même avec les seuls champs utilisés.
+ */
+typedef struct AVCUDADeviceContext {
+    CUcontext cuda_ctx;
+    CUstream  stream;
+} AVCUDADeviceContext;
 
 enum { FLUX_CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD = 1 };
 enum { FLUX_CU_MEMORYTYPE_DEVICE = 2 };
@@ -268,11 +276,17 @@ struct FluxFfmpegPlayer {
     int resync_clock;    /* present reseats its film clock without dropping */
     double net_bps;
     double media_bps;
+    /* SWS colorspace cache — per-instance to avoid dangling statics shared
+     * across players (a freed context could be reused by a new player). */
+    int last_cs;
+    int last_range;
+    struct SwsContext *last_sws;
 };
 
 static void *decode_thread(void *arg);
 static void *present_thread(void *arg);
 static int frame_matrix(const AVFrame *f);
+static void pq_clear(FluxFfmpegPlayer *p);
 
 static char *flux_strdup(const char *s) {
     if (!s) return NULL;
@@ -384,6 +398,9 @@ FluxFfmpegPlayer *flux_ffmpeg_open(const FluxFfmpegOpenOpts *opts) {
     p->present_hz = 60;
     p->content_fps = 30.0;
     p->eof_retries = 0;
+    p->last_cs = -1;
+    p->last_range = -1;
+    p->last_sws = NULL;
 
     if (pthread_create(&p->thread, NULL, decode_thread, p) != 0) {
         flux_ffmpeg_close(p);
@@ -406,6 +423,11 @@ void flux_ffmpeg_close(FluxFfmpegPlayer *p) {
         pthread_join(p->thread, NULL);
         p->thread = 0;
     }
+    /* Flush any packets left in the demux queue — they were never consumed
+     * by the decode thread and would leak otherwise. */
+    pthread_mutex_lock(&p->mu);
+    pq_clear(p);
+    pthread_mutex_unlock(&p->mu);
     free(p->frame_rgba);
     free(p->spare_rgba);
     for (int i = 0; i < 5; i++) {
@@ -962,9 +984,9 @@ static void *demux_thread(void *arg) {
     return NULL;
 }
 
-static int store_frame(struct SwsContext **sws_io, AVFrame *frame, int target_w, int target_h,
+static int store_frame(FluxFfmpegPlayer *p, struct SwsContext **sws_io, AVFrame *frame, int target_w, int target_h,
                        uint8_t **rgba, size_t *cap, int *out_w, int *out_h) {
-    if (!sws_io || !rgba || !cap || !frame || frame->width < 2 || frame->height < 2) return 0;
+    if (!p || !sws_io || !rgba || !cap || !frame || frame->width < 2 || frame->height < 2) return 0;
     int tw = target_w > 0 ? target_w : frame->width;
     int th = target_h > 0 ? target_h : frame->height;
     if (tw > 3840) tw = 3840;
@@ -1045,18 +1067,17 @@ static int store_frame(struct SwsContext **sws_io, AVFrame *frame, int target_w,
     if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
         cs = SWS_CS_ITU601;
     int range = frame->color_range == AVCOL_RANGE_JPEG;
-    /* Rebuilding the matrix every frame hitching the scale. Once per change. */
-    static int last_cs = -1, last_range = -1;
-    static struct SwsContext *last_sws;
-    if (cs != last_cs || range != last_range || sws != last_sws) {
+    /* Rebuilding the matrix every frame hitching the scale. Once per change.
+     * Per-instance cache avoids dangling statics shared across players. */
+    if (cs != p->last_cs || range != p->last_range || sws != p->last_sws) {
         sws_setColorspaceDetails(
             sws,
             sws_getCoefficients(cs), range,
             sws_getCoefficients(cs), 0,
             0, 1 << 16, 1 << 16);
-        last_cs = cs;
-        last_range = range;
-        last_sws = sws;
+        p->last_cs = cs;
+        p->last_range = range;
+        p->last_sws = sws;
     }
 
     size_t need = (size_t)tw * (size_t)th * 4;
@@ -1982,7 +2003,7 @@ static void emit_video_frame(FluxFfmpegPlayer *p, AVStream *st, AVFrame *frame, 
             const char *name = av_get_pix_fmt_name(use->format);
             if (ok && name && strncmp(name, "yuvj", 4) == 0) pic.full_range = 0;
         } else {
-            ok = store_frame(&p->sws, use, want_w, want_h, &buf, &cap, &pic.w, &pic.h);
+            ok = store_frame(p, &p->sws, use, want_w, want_h, &buf, &cap, &pic.w, &pic.h);
             pic.pitch = pic.w * 4;
             pic.format = FLUX_FMT_RGBA;
             pic.sar_num = pic.sar_den = 1; /* letterboxed with the SAR already */

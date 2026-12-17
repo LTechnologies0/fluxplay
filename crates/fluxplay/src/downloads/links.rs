@@ -121,7 +121,11 @@ impl Links {
             };
             let wait = renew_wait(self.renew_wait, token.contested);
             if !wait.is_zero() {
-                tracing::info!(server = idx, wait_s = wait.as_secs(), "downloads: stream token taken back by another player, waiting");
+                tracing::info!(
+                    server = idx,
+                    wait_s = wait.as_secs(),
+                    "downloads: stream token taken back by another player, waiting"
+                );
                 tokio::time::sleep(wait).await;
             }
         }
@@ -140,7 +144,9 @@ impl Links {
 fn renew_wait(first: Duration, contested: u32) -> Duration {
     match contested {
         0 => Duration::ZERO,
-        n => first.saturating_mul(1 << (n - 1).min(8)).min(MAX_RENEW_WAIT),
+        n => first
+            .saturating_mul(1 << (n - 1).min(8))
+            .min(MAX_RENEW_WAIT),
     }
 }
 

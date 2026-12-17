@@ -227,8 +227,7 @@ impl CategorySelection {
     /// selection. A scoped selection never leaks to another profile sharing
     /// the same key; an unscoped (legacy) one matches any profile.
     pub fn matches(&self, source: Option<Uuid>, key: Option<&str>) -> bool {
-        key == Some(self.id.as_str())
-            && (self.source_id.is_none() || self.source_id == source)
+        key == Some(self.id.as_str()) && (self.source_id.is_none() || self.source_id == source)
     }
 }
 
@@ -446,10 +445,7 @@ impl PlaylistBundle {
         out
     }
 
-    pub fn live_in_group<'a>(
-        &'a self,
-        group: Option<&CategorySelection>,
-    ) -> Vec<&'a Channel> {
+    pub fn live_in_group<'a>(&'a self, group: Option<&CategorySelection>) -> Vec<&'a Channel> {
         self.channels
             .iter()
             .filter(|c| c.kind == ContentKind::Live)
@@ -462,13 +458,15 @@ impl PlaylistBundle {
 
     /// Current + next programme for a channel (tvg-id / epg id / stream id match).
     /// Single pass — no per-call Vec alloc/sort (hot path: live list paint).
-    pub fn now_next(&self, channel: &Channel, at: DateTime<Utc>) -> (Option<&EpgProgramme>, Option<&EpgProgramme>) {
+    pub fn now_next(
+        &self,
+        channel: &Channel,
+        at: DateTime<Utc>,
+    ) -> (Option<&EpgProgramme>, Option<&EpgProgramme>) {
         let k0 = channel.epg_channel_id.as_deref();
         let k1 = channel.tvg_id.as_deref();
         let k2 = channel.id.as_str();
-        let matches = |cid: &str| {
-            k0 == Some(cid) || k1 == Some(cid) || cid == k2
-        };
+        let matches = |cid: &str| k0 == Some(cid) || k1 == Some(cid) || cid == k2;
 
         let mut now: Option<&EpgProgramme> = None;
         let mut next: Option<&EpgProgramme> = None;
@@ -903,7 +901,12 @@ impl DisplayPanelPref {
             g -= 12;
             c += 5;
         }
-        (b.clamp(-100, 100), c.clamp(-100, 100), s.clamp(-100, 100), g.clamp(-100, 100))
+        (
+            b.clamp(-100, 100),
+            c.clamp(-100, 100),
+            s.clamp(-100, 100),
+            g.clamp(-100, 100),
+        )
     }
 }
 
@@ -1656,9 +1659,8 @@ impl AppSettings {
             return;
         }
         trace!(channel_id = %ch.id, name = %ch.name, kind = ?ch.kind, "push_recent");
-        self.recent.retain(|r| {
-            r.is_media() && r.channel_id != ch.id && r.stream_url != ch.stream_url
-        });
+        self.recent
+            .retain(|r| r.is_media() && r.channel_id != ch.id && r.stream_url != ch.stream_url);
         self.recent.insert(
             0,
             RecentChannel {
@@ -1730,7 +1732,10 @@ mod tests {
         assert!(unscoped.matches(None, Some("42")));
         // Round-trip keeps the profile.
         let raw = serde_json::to_string(&sel).unwrap();
-        assert_eq!(serde_json::from_str::<CategorySelection>(&raw).unwrap(), sel);
+        assert_eq!(
+            serde_json::from_str::<CategorySelection>(&raw).unwrap(),
+            sel
+        );
     }
 
     #[test]
@@ -1760,7 +1765,10 @@ mod tests {
     fn legacy_favorites_still_read_and_match_by_id_alone() {
         // `settings.json` / `favorites.json` written before scoping.
         let favs: Vec<FavoriteId> = serde_json::from_str(r#"["tf1.fr","123"]"#).unwrap();
-        assert_eq!(favs, vec![FavoriteId::legacy("tf1.fr"), FavoriteId::legacy("123")]);
+        assert_eq!(
+            favs,
+            vec![FavoriteId::legacy("tf1.fr"), FavoriteId::legacy("123")]
+        );
         let settings = AppSettings {
             favorites: favs,
             ..Default::default()
@@ -1821,6 +1829,5 @@ mod tests {
         let mut legacy = FavoriteId::legacy("123");
         legacy.remap_source(old, new);
         assert_eq!(legacy, FavoriteId::legacy("123"));
-
     }
 }

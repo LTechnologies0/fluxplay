@@ -34,13 +34,10 @@ impl StalkerClient {
         if source.kind != SourceKind::Stalker {
             return Err(ProviderError::Unsupported(source.kind));
         }
-        let mac = source
-            .mac
-            .clone()
-            .ok_or_else(|| {
-                error!(source_id = %source.id, "Stalker MAC missing");
-                ProviderError::Auth("Stalker MAC required".into())
-            })?;
+        let mac = source.mac.clone().ok_or_else(|| {
+            error!(source_id = %source.id, "Stalker MAC missing");
+            ProviderError::Auth("Stalker MAC required".into())
+        })?;
         let mac = normalize_mac(&mac)?;
 
         let mut base = source.endpoint.trim().to_string();
@@ -89,7 +86,10 @@ impl StalkerClient {
             .get(url)
             .header(reqwest::header::COOKIE, self.cookie_mac())
             .header("X-User-Agent", "Model: MAG250; Link: Ethernet")
-            .header("User-Agent", "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3");
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3",
+            );
 
         if let Some(token) = &self.token {
             // Token value is secret — never log it.
@@ -219,9 +219,10 @@ impl StalkerClient {
                 break;
             }
             arr.extend(items);
-            let total = value
-                .pointer("/js/total_items")
-                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+            let total = value.pointer("/js/total_items").and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            });
             match total {
                 Some(t) if arr.len() as u64 >= t => break,
                 // No total_items: keep paging until an empty page (or MAX_PAGES).
@@ -242,7 +243,11 @@ impl StalkerClient {
                 .get("id")
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
-                .or_else(|| item.get("id").and_then(|v| v.as_u64()).map(|n| n.to_string()))
+                .or_else(|| {
+                    item.get("id")
+                        .and_then(|v| v.as_u64())
+                        .map(|n| n.to_string())
+                })
                 .unwrap_or_else(|| format!("stalker-{}", channels.len()));
             // A portal that ignores `p` repeats page 1: never emit a channel twice.
             if !seen_ids.insert(id.clone()) {
@@ -328,7 +333,8 @@ impl StalkerClient {
 
         // Add VOD/series categories inferred from item genres so the sidebar
         // shows shelves even when get_genres only covered live.
-        let mut vod_cat_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        let mut vod_cat_map: std::collections::HashMap<String, bool> =
+            std::collections::HashMap::new();
         for v in &vod {
             if let Some(g) = &v.category_id {
                 if !vod_cat_map.contains_key(g) {
@@ -342,7 +348,8 @@ impl StalkerClient {
                 }
             }
         }
-        let mut series_cat_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        let mut series_cat_map: std::collections::HashMap<String, bool> =
+            std::collections::HashMap::new();
         for s in &series {
             if let Some(g) = &s.category_id {
                 if !series_cat_map.contains_key(g) {
@@ -394,7 +401,11 @@ impl StalkerClient {
         for item in arr {
             let id = item
                 .get("id")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                })
                 .unwrap_or_default();
             if id.is_empty() {
                 continue;
@@ -417,19 +428,39 @@ impl StalkerClient {
                 .get("cover")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let genre = item
-                .get("genre")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_array().and_then(|a| {
-                    let p: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect();
-                    if p.is_empty() { None } else { Some(p.join(", ")) }
-                })));
+            let genre = item.get("genre").and_then(|v| {
+                v.as_str().map(str::to_string).or_else(|| {
+                    v.as_array().and_then(|a| {
+                        let p: Vec<String> = a
+                            .iter()
+                            .filter_map(|x| {
+                                x.as_str()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string)
+                            })
+                            .collect();
+                        if p.is_empty() {
+                            None
+                        } else {
+                            Some(p.join(", "))
+                        }
+                    })
+                })
+            });
             let year = item
                 .get("production_year")
                 .or_else(|| item.get("year"))
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())));
-            let rating = item
-                .get("rating")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n:.1}"))));
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                });
+            let rating = item.get("rating").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
+            });
             let plot = item
                 .get("description")
                 .or_else(|| item.get("plot"))
@@ -446,10 +477,16 @@ impl StalkerClient {
                 genre,
                 imdb_id: None,
                 imdb_votes: None,
-                actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
-                director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
+                actors: item
+                    .get("actors")
+                    .and_then(|v| v.as_str().map(str::to_string)),
+                director: item
+                    .get("director")
+                    .and_then(|v| v.as_str().map(str::to_string)),
                 writer: None,
-                runtime: item.get("duration").and_then(|v| v.as_str().map(str::to_string)),
+                runtime: item
+                    .get("duration")
+                    .and_then(|v| v.as_str().map(str::to_string)),
                 rated: None,
                 awards: None,
                 language: None,
@@ -487,7 +524,11 @@ impl StalkerClient {
         for item in arr {
             let id = item
                 .get("id")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                })
                 .unwrap_or_default();
             if id.is_empty() {
                 continue;
@@ -501,19 +542,39 @@ impl StalkerClient {
                 .get("cover")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let genre = item
-                .get("genre")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_array().and_then(|a| {
-                    let p: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect();
-                    if p.is_empty() { None } else { Some(p.join(", ")) }
-                })));
+            let genre = item.get("genre").and_then(|v| {
+                v.as_str().map(str::to_string).or_else(|| {
+                    v.as_array().and_then(|a| {
+                        let p: Vec<String> = a
+                            .iter()
+                            .filter_map(|x| {
+                                x.as_str()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string)
+                            })
+                            .collect();
+                        if p.is_empty() {
+                            None
+                        } else {
+                            Some(p.join(", "))
+                        }
+                    })
+                })
+            });
             let year = item
                 .get("production_year")
                 .or_else(|| item.get("year"))
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())));
-            let rating = item
-                .get("rating")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n:.1}"))));
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                });
+            let rating = item.get("rating").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
+            });
             let plot = item
                 .get("description")
                 .or_else(|| item.get("plot"))
@@ -530,10 +591,16 @@ impl StalkerClient {
                 genre,
                 imdb_id: None,
                 imdb_votes: None,
-                actors: item.get("actors").and_then(|v| v.as_str().map(str::to_string)),
-                director: item.get("director").and_then(|v| v.as_str().map(str::to_string)),
+                actors: item
+                    .get("actors")
+                    .and_then(|v| v.as_str().map(str::to_string)),
+                director: item
+                    .get("director")
+                    .and_then(|v| v.as_str().map(str::to_string)),
                 writer: None,
-                runtime: item.get("duration").and_then(|v| v.as_str().map(str::to_string)),
+                runtime: item
+                    .get("duration")
+                    .and_then(|v| v.as_str().map(str::to_string)),
                 rated: None,
                 awards: None,
                 language: None,
@@ -574,7 +641,9 @@ fn normalize_mac(raw: &str) -> Result<String> {
 
 fn strip_cmd_prefix(cmd: &str) -> String {
     let cmd = cmd.trim();
-    for prefix in ["ffmpeg ", "ffrt ", "ffrt2 ", "ffrt3 ", "auto ", "rtp ", "rtsp "] {
+    for prefix in [
+        "ffmpeg ", "ffrt ", "ffrt2 ", "ffrt3 ", "auto ", "rtp ", "rtsp ",
+    ] {
         if let Some(rest) = cmd.strip_prefix(prefix) {
             return rest.trim().to_string();
         }

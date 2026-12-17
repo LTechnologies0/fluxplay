@@ -71,7 +71,10 @@ fn fp_activity_global<'a>(
     FP_ACTIVITY_CLASS.get()
 }
 
-    fn fp_class_obj<'a>(env: &mut JNIEnv<'a>, context: jni::sys::jobject) -> Option<&'static GlobalRef> {
+fn fp_class_obj<'a>(
+    env: &mut JNIEnv<'a>,
+    context: jni::sys::jobject,
+) -> Option<&'static GlobalRef> {
     fp_activity_global(env, context)
 }
 
@@ -334,7 +337,10 @@ pub fn poll_device_gpu() -> Option<(String, fluxplay_core::models::GpuTier)> {
     if parts.is_empty() {
         return None;
     }
-    Some((parts.join(" · "), fluxplay_core::models::GpuTier::Integrated))
+    Some((
+        parts.join(" · "),
+        fluxplay_core::models::GpuTier::Integrated,
+    ))
 }
 
 pub fn set_video_surface_visible(visible: bool) {
@@ -451,19 +457,20 @@ pub fn video_surface_size() -> Option<(u32, u32)> {
     if let Some((vm, activity)) = vm_activity() {
         if let Ok(mut env) = vm.attach_current_thread() {
             if let Some(cls) = fp_class_obj(&mut env, activity) {
-                let read = env.with_local_frame(8, |env| -> Result<(u32, u32), jni::errors::Error> {
-                    let arr = env.call_static_method(cls, "videoSurfaceSizePx", "()[I", &[])?;
-                    let obj = arr.l()?;
-                    let jint_arr: jni::objects::JIntArray =
-                        unsafe { jni::objects::JIntArray::from_raw(obj.into_raw()) };
-                    let len = env.get_array_length(&jint_arr)?;
-                    if len < 2 {
-                        return Err(jni::errors::Error::JavaException);
-                    }
-                    let mut buf = [0i32; 2];
-                    env.get_int_array_region(&jint_arr, 0, &mut buf)?;
-                    Ok((buf[0].max(0) as u32, buf[1].max(0) as u32))
-                });
+                let read =
+                    env.with_local_frame(8, |env| -> Result<(u32, u32), jni::errors::Error> {
+                        let arr = env.call_static_method(cls, "videoSurfaceSizePx", "()[I", &[])?;
+                        let obj = arr.l()?;
+                        let jint_arr: jni::objects::JIntArray =
+                            unsafe { jni::objects::JIntArray::from_raw(obj.into_raw()) };
+                        let len = env.get_array_length(&jint_arr)?;
+                        if len < 2 {
+                            return Err(jni::errors::Error::JavaException);
+                        }
+                        let mut buf = [0i32; 2];
+                        env.get_int_array_region(&jint_arr, 0, &mut buf)?;
+                        Ok((buf[0].max(0) as u32, buf[1].max(0) as u32))
+                    });
                 if let Ok((w, h)) = read {
                     if w >= 64 && h >= 64 {
                         return Some((w, h));

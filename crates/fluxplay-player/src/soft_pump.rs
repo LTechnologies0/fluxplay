@@ -75,10 +75,7 @@ impl SoftPump {
                     let h = (want_h_t.load(Ordering::Relaxed).clamp(2, 2160) & !1).max(2);
 
                     // Check pending / dirty without holding mpv lock.
-                    let pending = latest_t
-                        .lock()
-                        .map(|g| g.is_some())
-                        .unwrap_or(true);
+                    let pending = latest_t.lock().map(|g| g.is_some()).unwrap_or(true);
                     // Lock-free dirty read (shared atomic) — the old path locked the
                     // mpv Mutex here 250-500×/s and stalled UI property reads.
                     let needs = frame_dirty.load(Ordering::Acquire);
@@ -129,7 +126,8 @@ impl SoftPump {
                         None => {
                             // Pas de frame dispo : attente efficace plutôt que sleep actif.
                             let (lock, cvar) = &*wake_t;
-                            let _ = cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
+                            let _ =
+                                cvar.wait_timeout(lock.lock().unwrap(), Duration::from_millis(10));
                         }
                     }
                 }
@@ -211,7 +209,15 @@ impl SoftPump {
         }
     }
 
-    pub fn stop(mut self) {
+    /// Arrête le boucle pump et attend sa fin (join).
+    ///
+    /// Le thread pump vérifie `stop` au début de chaque itération et attend au
+    /// plus ~10 ms sur le condition variable. Il relâche le verrou mpv après
+    /// chaque rendu (quelques ms), donc ce join bloque l'UI moins de ~10 ms.
+    /// C'est indispensable pour éviter un use-after-free : `LibMpv` ne doit
+    /// pas être détruit (shutdown) tant que le pump peut encore appeler
+    /// `render_sw_rgba` dessus.
+    fn stop_inner(&mut self) {
         self.stop.store(true, Ordering::Release);
         // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
         let (lock, cvar) = &*self.wake;
@@ -219,29 +225,24 @@ impl SoftPump {
             drop(g);
             cvar.notify_all();
         }
-        // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec h.join() :
-        // si le thread pump est bloqué sur mpv_t.lock() détenu par l'UI, on a
-        // un deadlock mortel. On détache le thread ; il sortira de sa boucle
-        // tout seul quand stop == true, puis terminera. Le pump garde son
-        // Arc<Mutex<LibMpv>> propre, donc le LibMpv reste valide jusqu'à ce
-        // que le pump s'arrête.
         if let Some(h) = self.join.take() {
-            std::mem::forget(h); // détache le thread (il se termine tout seul)
+            // Le pump ne touche plus LibMpv après ce point. join() est safe
+            // car le thread sort en <10 ms (stop == true, verrou mpv relâché
+            // à chaque itération).
+            let _ = h.join();
         }
+    }
+
+    /// Arrête le pump et consume self. À appeler **avant** de détruire `LibMpv`.
+    pub fn stop(mut self) {
+        self.stop_inner();
+        // self est droppé en fin de fonction → Drop::drop ré-appelle stop_inner()
+        // mais self.join est déjà None, donc c'est un no-op.
     }
 }
 
 impl Drop for SoftPump {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
-        let (lock, cvar) = &*self.wake;
-        if let Ok(g) = lock.lock() {
-            drop(g);
-            cvar.notify_all();
-        }
-        if let Some(h) = self.join.take() {
-            std::mem::forget(h);
-        }
+        self.stop_inner();
     }
 }

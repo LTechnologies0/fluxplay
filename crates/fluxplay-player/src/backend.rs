@@ -30,7 +30,6 @@ pub enum BackendId {
     External,
 }
 
-
 const LAVF_RECONNECT: &str =
     "reconnect_streamed=1,reconnect_delay_max=5,reconnect_on_network_error=1";
 
@@ -149,9 +148,22 @@ fn preferred_hwdec() -> &'static str {
             let lower = v.to_ascii_lowercase();
             if matches!(
                 lower.as_str(),
-                "no" | "none" | "software" | "auto" | "auto-safe" | "auto-copy"
-                    | "vaapi" | "vaapi-copy" | "cuda" | "cuda-copy" | "nvdec" | "nvdec-copy"
-                    | "vulkan" | "d3d11va" | "d3d11va-copy" | "dxva2" | "dxva2-copy"
+                "no" | "none"
+                    | "software"
+                    | "auto"
+                    | "auto-safe"
+                    | "auto-copy"
+                    | "vaapi"
+                    | "vaapi-copy"
+                    | "cuda"
+                    | "cuda-copy"
+                    | "nvdec"
+                    | "nvdec-copy"
+                    | "vulkan"
+                    | "d3d11va"
+                    | "d3d11va-copy"
+                    | "dxva2"
+                    | "dxva2-copy"
                     | "videotoolbox"
             ) {
                 return Box::leak(lower.into_boxed_str());
@@ -391,11 +403,7 @@ pub fn detect_backends() -> Vec<BackendInfo> {
     }
     #[cfg(all(
         not(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg)),
-        not(all(
-            target_os = "android",
-            feature = "native-mpv",
-            fluxplay_has_libmpv
-        ))
+        not(all(target_os = "android", feature = "native-mpv", fluxplay_has_libmpv))
     ))]
     {
         let ffplay = which("ffplay");
@@ -494,9 +502,22 @@ fn env_flag(name: &str) -> bool {
     })
 }
 
-/// Strip CR/LF so referer / header values cannot inject lavf or mpv HTTP headers.
+/// Strip control characters so referer / header values cannot inject lavf or mpv HTTP
+/// headers (CR/LF injection, NUL bytes, tabs, …). Only printable ASCII and common
+/// Unicode whitespace are allowed.
 fn sanitize_http_field(s: &str) -> String {
-    s.chars().filter(|c| *c != '\r' && *c != '\n').collect()
+    s.chars()
+        .filter(|c| {
+            match *c {
+                // Allow printable ASCII and common whitespace
+                '\u{20}'..='\u{7E}' => true,
+                '\t' => true,
+                // Allow common Unicode spaces (nbsp, etc.) but not control chars
+                c if c > '\u{7E}' && !c.is_control() => true,
+                _ => false,
+            }
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "android"))] // CLI player log — desktop only
@@ -723,7 +744,6 @@ impl NativePlayer {
         }
     }
 
-
     #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
     fn lock_mpv(&self) -> Option<std::sync::MutexGuard<'_, crate::mpv_ffi::LibMpv>> {
         self.libmpv.as_ref()?.lock().ok()
@@ -804,30 +824,30 @@ impl NativePlayer {
     }
 
     /// Retained screenshot fallback, capped at ~720p: a full 4K RGBA frame is ~33 MB
-/// held for the whole session for an occasional PNG capture — nearest-neighbor
-/// downscale keeps the fallback cheap (quality is irrelevant for a fallback).
-fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
-    const MAX_EDGE: u32 = 720;
-    if w <= MAX_EDGE && h <= MAX_EDGE {
-        return (w, h, Arc::from(pixels));
-    }
-    let scale = MAX_EDGE as f32 / w.max(h) as f32;
-    let dw = (((w as f32 * scale) as u32).max(2) & !1).min(w);
-    let dh = (((h as f32 * scale) as u32).max(2) & !1).min(h);
-    let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
-    for y in 0..dh {
-        let sy = ((y as u64 * h as u64) / dh as u64).min(h as u64 - 1) as u32;
-        let srow = &pixels[(sy as usize) * (w as usize) * 4..][..(w as usize) * 4];
-        let drow = &mut out[(y as usize) * (dw as usize) * 4..][..(dw as usize) * 4];
-        for x in 0..dw {
-            let sx = ((x as u64 * w as u64) / dw as u64).min(w as u64 - 1) as u32;
-            drow[(x as usize) * 4..][..4].copy_from_slice(&srow[(sx as usize) * 4..][..4]);
+    /// held for the whole session for an occasional PNG capture — nearest-neighbor
+    /// downscale keeps the fallback cheap (quality is irrelevant for a fallback).
+    fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
+        const MAX_EDGE: u32 = 720;
+        if w <= MAX_EDGE && h <= MAX_EDGE {
+            return (w, h, Arc::from(pixels));
         }
+        let scale = MAX_EDGE as f32 / w.max(h) as f32;
+        let dw = (((w as f32 * scale) as u32).max(2) & !1).min(w);
+        let dh = (((h as f32 * scale) as u32).max(2) & !1).min(h);
+        let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
+        for y in 0..dh {
+            let sy = ((y as u64 * h as u64) / dh as u64).min(h as u64 - 1) as u32;
+            let srow = &pixels[(sy as usize) * (w as usize) * 4..][..(w as usize) * 4];
+            let drow = &mut out[(y as usize) * (dw as usize) * 4..][..(dw as usize) * 4];
+            for x in 0..dw {
+                let sx = ((x as u64 * w as u64) / dw as u64).min(w as u64 - 1) as u32;
+                drow[(x as usize) * 4..][..4].copy_from_slice(&srow[(sx as usize) * 4..][..4]);
+            }
+        }
+        (dw, dh, Arc::from(out.as_slice()))
     }
-    (dw, dh, Arc::from(out.as_slice()))
-}
 
-/// Embedded FFmpeg read-ahead; `None` for other backends.
+    /// Embedded FFmpeg read-ahead; `None` for other backends.
     pub fn buffer_state(&self) -> Option<crate::BufferState> {
         #[cfg(all(feature = "native-ffmpeg", fluxplay_has_ffmpeg))]
         if let Some(ff) = &self.libffmpeg {
@@ -876,7 +896,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         }
         self.last_shot = match &frame.data {
             FrameData::Gpu(_) => Some(SoftShot::Gpu(frame.width, frame.height)),
-            FrameData::Cpu(px) if frame.layout == PixelLayout::Rgba && frame.pitch == frame.width * 4 => {
+            FrameData::Cpu(px)
+                if frame.layout == PixelLayout::Rgba && frame.pitch == frame.width * 4 =>
+            {
                 Some(Self::snapshot_scaled(frame.width, frame.height, px))
                     .map(|(w, h, px)| SoftShot::Rgba(w, h, px))
             }
@@ -939,8 +961,8 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                     .into(),
             ));
         }
-        let player = crate::pick_external_player(self.opts.external_player.as_deref())
-            .ok_or_else(|| {
+        let player =
+            crate::pick_external_player(self.opts.external_player.as_deref()).ok_or_else(|| {
                 PlayerError::Backend(
                     "Aucun lecteur vidéo système trouvé — installez VLC, mpv ou Haruna".into(),
                 )
@@ -1056,7 +1078,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
     pub fn pull_video_frame(&mut self, w: u32, h: u32) -> Option<(u32, u32, Vec<u8>)> {
         let frame = self.pull_frame(w, h)?;
         match frame.data {
-            FrameData::Cpu(px) if frame.layout == PixelLayout::Rgba && frame.pitch == frame.width * 4 => {
+            FrameData::Cpu(px)
+                if frame.layout == PixelLayout::Rgba && frame.pitch == frame.width * 4 =>
+            {
                 Some((frame.width, frame.height, px))
             }
             _ => None,
@@ -1091,7 +1115,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 return;
             }
         }
-        tracing::debug!(len = buf.len(), "recycle_soft_rgba: no pool available, buffer dropped");
+        tracing::debug!(
+            len = buf.len(),
+            "recycle_soft_rgba: no pool available, buffer dropped"
+        );
     }
 
     /// True when embedded backend has a newer frame than the last successful pull.
@@ -1309,9 +1336,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                         return false;
                     }
                     let path = mpv.get_property_string("path").unwrap_or_default();
-                    if path.is_empty()
-                        && mpv.get_property_flag("idle-active") == Some(true)
-                    {
+                    if path.is_empty() && mpv.get_property_flag("idle-active") == Some(true) {
                         return false;
                     }
                     return true;
@@ -1338,7 +1363,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             if mpv_get_bool(path, "eof-reached") == Some(true) {
                 return false;
             }
-            if mpv_get_string(path, "path").as_deref().unwrap_or("").is_empty()
+            if mpv_get_string(path, "path")
+                .as_deref()
+                .unwrap_or("")
+                .is_empty()
                 && mpv_get_bool(path, "idle-active") == Some(true)
             {
                 return false;
@@ -1435,9 +1463,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                                 "lecteur fermé aussitôt (code {status}). Stoppez les autres clients IPTV (1 connexion max) ou vérifiez le flux."
                             )
                         } else {
-                            format!(
-                                "lecteur fermé aussitôt (code {status}). {hint}"
-                            )
+                            format!("lecteur fermé aussitôt (code {status}). {hint}")
                         }));
                     }
                 }
@@ -1512,7 +1538,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             return Ok(());
         }
         if let Some(path) = &self.ipc_path {
-            mpv_cmd(path, &["set_property", "pause", if paused { "yes" } else { "no" }])?;
+            mpv_cmd(
+                path,
+                &["set_property", "pause", if paused { "yes" } else { "no" }],
+            )?;
             return Ok(());
         }
         if self.using_ffplay_cli() {
@@ -1570,7 +1599,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             return Ok(());
         }
         if let Some(path) = &self.ipc_path {
-            mpv_cmd(path, &["set_property", "mute", if muted { "yes" } else { "no" }])?;
+            mpv_cmd(
+                path,
+                &["set_property", "mute", if muted { "yes" } else { "no" }],
+            )?;
             return Ok(());
         }
         if self.using_ffplay_cli() {
@@ -1652,10 +1684,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             ));
         }
         if let Some(path) = &self.ipc_path {
-            return mpv_cmd(
-                path,
-                &["seek", &format!("{pct}"), "absolute-percent"],
-            );
+            return mpv_cmd(path, &["seek", &format!("{pct}"), "absolute-percent"]);
         }
         Err(PlayerError::Backend(
             "seek non pris en charge par ce backend".into(),
@@ -2230,7 +2259,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         saturation: i32,
         gamma: i32,
     ) -> Result<()> {
-        debug!(brightness, contrast, saturation, gamma, "NativePlayer::set_color_adjust");
+        debug!(
+            brightness,
+            contrast, saturation, gamma, "NativePlayer::set_color_adjust"
+        );
         self.set_prop("brightness", &brightness.to_string())?;
         self.set_prop("contrast", &contrast.to_string())?;
         self.set_prop("saturation", &saturation.to_string())?;
@@ -2385,7 +2417,9 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                     // Zero-copy MediaCodec → SurfaceView (HDR/4K capable).
                     let wid = self.opts.android_surface_wid.unwrap();
                     mpv.set_option_i64("wid", wid).map_err(|e| {
-                        PlayerError::Backend(format!("{e} — wid Surface requis pour mediacodec_embed"))
+                        PlayerError::Backend(format!(
+                            "{e} — wid Surface requis pour mediacodec_embed"
+                        ))
                     })?;
                     mpv.set_option("vo", "mediacodec_embed").map_err(|e| {
                         PlayerError::Backend(format!("{e} — vo=mediacodec_embed indisponible"))
@@ -2457,9 +2491,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                     // Celluloid / Haruna / Jellyfin / community HQ: GPU presents.
                     if mpv.set_option("vo", "gpu-next").is_err() {
                         mpv.set_option("vo", "gpu").map_err(|e| {
-                            PlayerError::Backend(format!(
-                                "{e} — vo=gpu requis pour present natif"
-                            ))
+                            PlayerError::Backend(format!("{e} — vo=gpu requis pour present natif"))
                         })?;
                     }
                     soft_set(&mpv, "force-window", "yes");
@@ -2503,7 +2535,11 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             soft_set(
                 &mpv,
                 "target-colorspace-hint",
-                if hints.target_colorspace_hint { "yes" } else { "no" },
+                if hints.target_colorspace_hint {
+                    "yes"
+                } else {
+                    "no"
+                },
             );
             if let Some(tm) = hints.tone_mapping {
                 soft_set(&mpv, "tone-mapping", tm);
@@ -2538,9 +2574,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
         soft_set(&mpv, "input-vo-keyboard", "no");
         // Soft present uploads async via iced — a large offset + framedrop=vo
         // drops real pictures to chase audio (bar, picture, and sound hitch together).
-        if present.uses_soft_rgba()
-            && mpv.set_option("video-timing-offset", "0").is_err()
-        {
+        if present.uses_soft_rgba() && mpv.set_option("video-timing-offset", "0").is_err() {
             soft_set(&mpv, "video-timing-offset", "0");
         }
         // Android NativeActivity audio + soft-only filters.
@@ -2771,10 +2805,18 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             let _ = soft_set(&mpv, "ytdl-raw-options", &format!("proxy={safe}"));
             // protocol_whitelist rejected on media-kit Android (code -7).
             #[cfg(not(target_os = "android"))]
-            let _ = soft_set(&mpv, "stream-lavf-o", &Self::lavf_protocol_whitelist(url, true));
+            let _ = soft_set(
+                &mpv,
+                "stream-lavf-o",
+                &Self::lavf_protocol_whitelist(url, true),
+            );
         } else {
             #[cfg(not(target_os = "android"))]
-            let _ = soft_set(&mpv, "stream-lavf-o", &Self::lavf_protocol_whitelist(url, false));
+            let _ = soft_set(
+                &mpv,
+                "stream-lavf-o",
+                &Self::lavf_protocol_whitelist(url, false),
+            );
         }
         if let Some(ref_r) = &self.opts.referer {
             let safe = sanitize_http_field(ref_r);
@@ -2787,13 +2829,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 .opts
                 .extra_headers
                 .iter()
-                .map(|(k, v)| {
-                    format!(
-                        "{}: {}",
-                        sanitize_http_field(k),
-                        sanitize_http_field(v)
-                    )
-                })
+                .map(|(k, v)| format!("{}: {}", sanitize_http_field(k), sanitize_http_field(v)))
                 .filter(|line| line.len() > 2)
                 .collect::<Vec<_>>()
                 .join("\r\n");
@@ -2904,7 +2940,13 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             format!("--cache-secs={cache_secs}"),
             format!(
                 "--demuxer-readahead-secs={}",
-                if vod { 12.0 } else if mpeg_ts { 4.0 } else { 2.0 }
+                if vod {
+                    12.0
+                } else if mpeg_ts {
+                    4.0
+                } else {
+                    2.0
+                }
             ),
             "--cache=yes".into(),
             format!("--stream-lavf-o={LAVF_RECONNECT}"),
@@ -2918,7 +2960,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             ),
         ];
         if self.opts.http_proxy.is_some() {
-            args.push(format!("--stream-lavf-o={}", Self::lavf_protocol_whitelist(url, true)));
+            args.push(format!(
+                "--stream-lavf-o={}",
+                Self::lavf_protocol_whitelist(url, true)
+            ));
         }
         if let Some(rect) = self.video_rect.filter(|r| r.is_usable()) {
             args.push(format!("--geometry={}", rect.to_geometry()));
@@ -2986,13 +3031,7 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 .opts
                 .extra_headers
                 .iter()
-                .map(|(k, v)| {
-                    format!(
-                        "{}: {}",
-                        sanitize_http_field(k),
-                        sanitize_http_field(v)
-                    )
-                })
+                .map(|(k, v)| format!("{}: {}", sanitize_http_field(k), sanitize_http_field(v)))
                 .filter(|line| line.len() > 2)
                 .collect::<Vec<_>>()
                 .join("\r\n");
@@ -3135,7 +3174,10 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
                 .arg(FFPLAY_WINDOW_TITLE)
                 .arg("-autoexit")
                 .arg("-volume")
-                .arg(format!("{}", (self.opts.volume.clamp(0.0, 1.0) * 100.0) as u32))
+                .arg(format!(
+                    "{}",
+                    (self.opts.volume.clamp(0.0, 1.0) * 100.0) as u32
+                ))
                 .arg("-x")
                 .arg("1280")
                 .arg("-y")
@@ -3154,7 +3196,8 @@ fn snapshot_scaled(w: u32, h: u32, pixels: &[u8]) -> (u32, u32, Arc<[u8]>) {
             }
             if let Some(proxy) = &self.opts.http_proxy {
                 cmd.env("http_proxy", proxy).env_remove("no_proxy");
-                cmd.arg("-protocol_whitelist").arg("crypto,http,https,httpproxy,tcp,tls");
+                cmd.arg("-protocol_whitelist")
+                    .arg("crypto,http,https,httpproxy,tcp,tls");
             }
 
             // Probe room for HEVC IPTV / VOD (before -i).
@@ -3308,12 +3351,7 @@ fn read_mpv_tracks(mpv: &crate::mpv_ffi::LibMpv, kind: &str) -> Vec<MediaTrack> 
             .unwrap_or(false);
         out.push(MediaTrack {
             id,
-            label: track_label(
-                nth,
-                lang.as_deref(),
-                title.as_deref(),
-                codec.as_deref(),
-            ),
+            label: track_label(nth, lang.as_deref(), title.as_deref(), codec.as_deref()),
             lang: lang.unwrap_or_default().trim().to_ascii_lowercase(),
             selected,
         });
@@ -3321,12 +3359,7 @@ fn read_mpv_tracks(mpv: &crate::mpv_ffi::LibMpv, kind: &str) -> Vec<MediaTrack> 
     disambiguate_labels(out)
 }
 
-fn track_label(
-    nth: usize,
-    lang: Option<&str>,
-    title: Option<&str>,
-    codec: Option<&str>,
-) -> String {
+fn track_label(nth: usize, lang: Option<&str>, title: Option<&str>, codec: Option<&str>) -> String {
     let lang = lang.map(pretty_lang).filter(|s| !s.is_empty());
     let title = title
         .map(str::trim)
@@ -3449,10 +3482,7 @@ fn mpv_get_bool(ipc: &Path, prop: &str) -> Option<bool> {
     mpv_ipc_data(ipc, &line).and_then(|d| {
         d.as_bool()
             .or_else(|| d.as_f64().map(|n| n >= 0.5))
-            .or_else(|| {
-                d.as_str()
-                    .map(|s| s == "yes" || s == "true" || s == "1")
-            })
+            .or_else(|| d.as_str().map(|s| s == "yes" || s == "true" || s == "1"))
     })
 }
 
@@ -3541,9 +3571,9 @@ impl MpvIpcStream {
         if acc.is_empty() {
             return None;
         }
-        String::from_utf8(acc).ok().map(|s| {
-            s.lines().next().unwrap_or("").trim().to_string()
-        })
+        String::from_utf8(acc)
+            .ok()
+            .map(|s| s.lines().next().unwrap_or("").trim().to_string())
     }
 }
 
@@ -3587,9 +3617,7 @@ fn mpv_cmd(ipc: &Path, parts: &[&str]) -> Result<()> {
                     .write_all(line.as_bytes())
                     .map_err(|e| PlayerError::Backend(e.to_string()))?;
                 let _ = stream.shutdown_write();
-                if let Some(raw) =
-                    stream.read_line_timeout(std::time::Duration::from_millis(800))
-                {
+                if let Some(raw) = stream.read_line_timeout(std::time::Duration::from_millis(800)) {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                         if v.get("event").is_none() {
                             match v.get("error").and_then(|e| e.as_str()) {
@@ -3804,7 +3832,10 @@ mod tests {
     #[test]
     fn detect_backends_by_platform() {
         let backends = detect_backends();
-        assert!(!backends.is_empty(), "detect_backends ne doit pas être vide");
+        assert!(
+            !backends.is_empty(),
+            "detect_backends ne doit pas être vide"
+        );
 
         let mut external_present = false;
         let mut available_without_detail = 0usize;

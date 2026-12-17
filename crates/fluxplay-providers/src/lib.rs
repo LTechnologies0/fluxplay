@@ -152,9 +152,7 @@ pub async fn load_xtream_vod_info_now(
 
 /// Cast, director and runtime already stored with the series list. Empty when
 /// that list is not in the local API cache.
-pub fn cached_series_credits(
-    source: &MediaSource,
-) -> Vec<SeriesCreditsRow> {
+pub fn cached_series_credits(source: &MediaSource) -> Vec<SeriesCreditsRow> {
     let Some(client) = xtream_client_for(source) else {
         return Vec::new();
     };
@@ -336,7 +334,10 @@ async fn load_single(source: &MediaSource) -> Result<PlaylistBundle> {
 
 /// Optionally merge XMLTV from `source.epg_url` into an existing bundle.
 /// Never fails hard: oversized / xmltv.php / network errors → leave bundle unchanged.
-pub async fn attach_epg(source: &MediaSource, mut bundle: PlaylistBundle) -> Result<PlaylistBundle> {
+pub async fn attach_epg(
+    source: &MediaSource,
+    mut bundle: PlaylistBundle,
+) -> Result<PlaylistBundle> {
     let _prof = Stopwatch::start("attach_epg");
     let Some(epg_url) = source.epg_url.as_deref() else {
         debug!(source_id = %source.id, "no epg_url to attach");
@@ -464,7 +465,11 @@ pub async fn load_source_with_epg(source: &MediaSource) -> Result<PlaylistBundle
             .collect();
         if !ids.is_empty() {
             let epg = client.fetch_short_epg_batch(&ids, 4, 2).await;
-            info!(programmes = epg.len(), streams = ids.len(), "short EPG prefetched");
+            info!(
+                programmes = epg.len(),
+                streams = ids.len(),
+                "short EPG prefetched"
+            );
             merge_epg(&mut bundle.epg, epg);
         }
     }

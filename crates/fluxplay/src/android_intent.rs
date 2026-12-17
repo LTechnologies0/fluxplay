@@ -91,17 +91,14 @@ pub fn set_keep_screen_on(enable: bool) {
 /// Launch ACTION_VIEW for `url`. When `mime` is `Some`, uses `setDataAndType`.
 pub fn open_url(url: &str, mime: Option<&str>) -> Result<(), String> {
     // External players ignore app SOCKS / WireGuard — refuse unless explicitly allowed.
-    let tunnel_up = crate::wg_tunnel::tunnel_is_up()
-        || fluxplay_providers::socks_proxy().is_some();
+    let tunnel_up = crate::wg_tunnel::tunnel_is_up() || fluxplay_providers::socks_proxy().is_some();
     if tunnel_up {
         let allow = std::env::var("FLUXPLAY_ALLOW_CLEARNET_EXTERNAL")
             .map(|v| v == "1")
             .unwrap_or(false);
         if !allow {
             warn!(host = %url_host(url), "external Intent blocked — tunnel/SOCKS active");
-            return Err(
-                "Lecteur externe ignore le tunnel SOCKS — utilisez libmpv".into(),
-            );
+            return Err("Lecteur externe ignore le tunnel SOCKS — utilisez libmpv".into());
         }
         warn!(host = %url_host(url), "FLUXPLAY_ALLOW_CLEARNET_EXTERNAL=1 — external Intent on clearnet");
     }

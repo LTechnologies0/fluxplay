@@ -29,9 +29,8 @@ fn main() {
         }
     }
 
-    let url = env::var("FLUXPLAY_TEST_URL").unwrap_or_else(|_| {
-        "file:///tmp/fluxplay-fhd60.mp4".into()
-    });
+    let url =
+        env::var("FLUXPLAY_TEST_URL").unwrap_or_else(|_| "file:///tmp/fluxplay-fhd60.mp4".into());
     let which = env::var("FLUXPLAY_TEST_BACKEND").unwrap_or_else(|_| "both".into());
     let backends: Vec<PlayerBackendPref> = match which.to_ascii_lowercase().as_str() {
         "ffmpeg" | "ff" => vec![PlayerBackendPref::Ffmpeg],
@@ -68,13 +67,21 @@ fn run_one(url: &str, pref: PlayerBackendPref) -> Result<(), String> {
     let opts = PlayOptions {
         preferred: pref,
         hwdec: true,
-        user_agent: Some(env::var("FLUXPLAY_TEST_UA").unwrap_or_else(|_| "IPTVSmartersPlayer".into())),
+        user_agent: Some(
+            env::var("FLUXPLAY_TEST_UA").unwrap_or_else(|_| "IPTVSmartersPlayer".into()),
+        ),
         ..Default::default()
     };
 
     let mut session = StreamSession::with_options(opts);
-    let tw: u32 = env::var("FLUXPLAY_TEST_W").ok().and_then(|s| s.parse().ok()).unwrap_or(1280);
-    let th: u32 = env::var("FLUXPLAY_TEST_H").ok().and_then(|s| s.parse().ok()).unwrap_or(720);
+    let tw: u32 = env::var("FLUXPLAY_TEST_W")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1280);
+    let th: u32 = env::var("FLUXPLAY_TEST_H")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(720);
     session.set_video_rect(VideoRect::overlay(0, 0, tw, th));
 
     let ch = Channel {
@@ -99,7 +106,11 @@ fn run_one(url: &str, pref: PlayerBackendPref) -> Result<(), String> {
     if session.state != PlaybackState::Playing {
         return Err(format!("expected Playing, got {:?}", session.state));
     }
-    println!("  backend={:?} embedded={}", session.backend, session.has_embedded_video());
+    println!(
+        "  backend={:?} embedded={}",
+        session.backend,
+        session.has_embedded_video()
+    );
 
     // Native GPU / ffplay: no soft RGBA — success = stays alive (Jellyfin/Celluloid model).
     if !session.has_embedded_video() {
@@ -157,7 +168,9 @@ fn run_one(url: &str, pref: PlayerBackendPref) -> Result<(), String> {
     }
 
     if frames < min_frames {
-        return Err(format!("too few frames pulled: {frames} (last {last_wh:?})"));
+        return Err(format!(
+            "too few frames pulled: {frames} (last {last_wh:?})"
+        ));
     }
     // Local SDR must look alive; remote HDR may still be dark without tonemap —
     // require at least one non-near-black sample after optional seek.

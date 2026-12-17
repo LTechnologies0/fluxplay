@@ -217,8 +217,13 @@ fn static_ranking(source: &MediaSource) -> Ranking {
 /// borrows the credentials of the profile (or of its `get.php` URL).
 pub fn xtream_client(source: &MediaSource, endpoint: &str) -> Option<XtreamClient> {
     if let Some(creds) = parse_xtream_get_php(endpoint) {
-        return XtreamClient::from_credentials(source.id, &creds.base, creds.username, creds.password)
-            .ok();
+        return XtreamClient::from_credentials(
+            source.id,
+            &creds.base,
+            creds.username,
+            creds.password,
+        )
+        .ok();
     }
     if source.kind == SourceKind::Xtream {
         let (user, pass) = (source.username.clone()?, source.password.clone()?);
@@ -235,7 +240,9 @@ pub fn source_for_endpoint(source: &MediaSource, endpoint: &str) -> MediaSource 
     s.mirrors.clear();
     s.endpoint = endpoint.to_string();
     if endpoint != source.endpoint && source.kind != SourceKind::Xtream {
-        if let (Ok(primary), Some(mirror)) = (Url::parse(source.endpoint.trim()), parse_loose(endpoint)) {
+        if let (Ok(primary), Some(mirror)) =
+            (Url::parse(source.endpoint.trim()), parse_loose(endpoint))
+        {
             let bare = matches!(mirror.path(), "" | "/") && mirror.query().is_none();
             if bare && primary.path().len() > 1 {
                 let mut u = primary.clone();
@@ -259,7 +266,11 @@ pub fn media_candidates(source: &MediaSource, url: &str) -> Vec<String> {
         return vec![url.to_string()];
     }
     let ranking = cached(source.id).unwrap_or_else(|| static_ranking(source));
-    let Some(prefix) = ranking.prefixes.iter().find(|p| url.starts_with(p.as_str())) else {
+    let Some(prefix) = ranking
+        .prefixes
+        .iter()
+        .find(|p| url.starts_with(p.as_str()))
+    else {
         return vec![url.to_string()];
     };
     let tail = &url[prefix.len()..];
@@ -289,7 +300,10 @@ pub fn demote(source_id: Uuid, url: &str) {
         return;
     };
     let up = &mut hit.ranking.up;
-    if let Some(i) = up.iter().position(|r| url.starts_with(r.media_base.as_str())) {
+    if let Some(i) = up
+        .iter()
+        .position(|r| url.starts_with(r.media_base.as_str()))
+    {
         let r = up.remove(i);
         up.push(r);
     }
@@ -384,7 +398,10 @@ mod tests {
     #[test]
     fn single_server_is_left_alone() {
         let s = MediaSource::new("t", SourceKind::M3u, "http://a.example/list.m3u");
-        assert_eq!(media_candidates(&s, "http://a.example/1.ts"), vec!["http://a.example/1.ts"]);
+        assert_eq!(
+            media_candidates(&s, "http://a.example/1.ts"),
+            vec!["http://a.example/1.ts"]
+        );
     }
 
     #[test]
@@ -411,12 +428,17 @@ mod tests {
         s.mirrors = vec!["http://b.example:81/list.m3u".into()];
         let r = static_ranking(&s);
         assert_eq!(
-            r.up.iter().map(|r| r.media_base.as_str()).collect::<Vec<_>>(),
+            r.up.iter()
+                .map(|r| r.media_base.as_str())
+                .collect::<Vec<_>>(),
             vec!["http://a.example/", "http://b.example:81/"]
         );
         assert_eq!(
             media_candidates(&s, "http://a.example/live/1.ts"),
-            vec!["http://a.example/live/1.ts", "http://b.example:81/live/1.ts"]
+            vec![
+                "http://a.example/live/1.ts",
+                "http://b.example:81/live/1.ts"
+            ]
         );
     }
 }

@@ -6,9 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 fn main() {
-    let url = std::env::var("FLUXPLAY_TEST_URL").unwrap_or_else(|_| {
-        "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8".into()
-    });
+    let url = std::env::var("FLUXPLAY_TEST_URL")
+        .unwrap_or_else(|_| "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8".into());
 
     let opts = PlayOptions {
         user_agent: Some("IPTVSmartersPlayer".into()),

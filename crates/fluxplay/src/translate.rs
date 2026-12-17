@@ -63,7 +63,8 @@ impl Gate {
             .try_lock()
             .ok()
             .and_then(|g| *g)
-            .map_or(false, |t| Instant::now() < t)
+            .map(|t| Instant::now() < t)
+            .unwrap_or(false)
     }
 
     fn trip(&self, secs: u64, who: &str) {
@@ -74,16 +75,15 @@ impl Gate {
     }
 
     async fn wait_turn(&self) {
-        let wait = match self.last.lock().await {
-            mut last => {
-                let now = Instant::now();
-                let wait = last
-                    .map(|t| self.min_interval.saturating_sub(now.saturating_duration_since(t)))
-                    .unwrap_or(Duration::ZERO);
-                *last = Some(now + wait);
-                wait
-            }
-        };
+        let mut last = self.last.lock().await;
+        let now = Instant::now();
+        let wait = last
+            .map(|t| {
+                self.min_interval
+                    .saturating_sub(now.saturating_duration_since(t))
+            })
+            .unwrap_or(Duration::ZERO);
+        *last = Some(now + wait);
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
@@ -211,7 +211,10 @@ async fn mymemory_chunk(text: &str, source: &str, target: &str) -> Option<String
     let v: serde_json::Value = resp.json().await.ok()?;
     let status = v
         .get("responseStatus")
-        .and_then(|s| s.as_u64().or_else(|| s.as_str().and_then(|x| x.parse().ok())))
+        .and_then(|s| {
+            s.as_u64()
+                .or_else(|| s.as_str().and_then(|x| x.parse().ok()))
+        })
         .unwrap_or(0);
     if status == 429 || status == 403 {
         gate.trip(3600, "mymemory");
@@ -220,7 +223,10 @@ async fn mymemory_chunk(text: &str, source: &str, target: &str) -> Option<String
     if status != 200 {
         return None;
     }
-    let t = v.pointer("/responseData/translatedText")?.as_str()?.to_string();
+    let t = v
+        .pointer("/responseData/translatedText")?
+        .as_str()?
+        .to_string();
     // Quota / error notices come back as the "translation".
     if t.starts_with("MYMEMORY WARNING") || t.contains("QUERY LENGTH LIMIT") {
         gate.trip(3600, "mymemory");
@@ -307,14 +313,61 @@ pub fn guess_lang(text: &str) -> Option<&'static str> {
     }
 
     const STOP: &[(&str, &[&str])] = &[
-        ("fr", &["le", "la", "les", "des", "une", "est", "et", "dans", "pour", "qui", "sur", "avec", "son", "sa", "au", "du", "il", "elle"]),
-        ("en", &["the", "and", "of", "to", "is", "in", "his", "her", "with", "for", "a", "an", "who", "on", "when", "their"]),
-        ("de", &["der", "die", "das", "und", "ist", "ein", "eine", "mit", "sich", "den", "von", "zu", "nicht", "auf", "seine"]),
-        ("es", &["el", "los", "las", "una", "es", "con", "por", "para", "que", "su", "del", "se", "y", "lo"]),
-        ("it", &["il", "gli", "una", "è", "con", "per", "che", "di", "della", "suo", "sua", "nel", "si", "non"]),
-        ("pt", &["o", "os", "uma", "é", "com", "para", "que", "do", "da", "seu", "sua", "não", "em", "no"]),
-        ("nl", &["de", "het", "een", "en", "is", "van", "met", "zijn", "die", "op", "niet", "voor", "hij", "zij"]),
-        ("tr", &["bir", "ve", "bu", "ile", "için", "olan", "da", "de", "ama", "çok", "gibi", "onun"]),
+        (
+            "fr",
+            &[
+                "le", "la", "les", "des", "une", "est", "et", "dans", "pour", "qui", "sur", "avec",
+                "son", "sa", "au", "du", "il", "elle",
+            ],
+        ),
+        (
+            "en",
+            &[
+                "the", "and", "of", "to", "is", "in", "his", "her", "with", "for", "a", "an",
+                "who", "on", "when", "their",
+            ],
+        ),
+        (
+            "de",
+            &[
+                "der", "die", "das", "und", "ist", "ein", "eine", "mit", "sich", "den", "von",
+                "zu", "nicht", "auf", "seine",
+            ],
+        ),
+        (
+            "es",
+            &[
+                "el", "los", "las", "una", "es", "con", "por", "para", "que", "su", "del", "se",
+                "y", "lo",
+            ],
+        ),
+        (
+            "it",
+            &[
+                "il", "gli", "una", "è", "con", "per", "che", "di", "della", "suo", "sua", "nel",
+                "si", "non",
+            ],
+        ),
+        (
+            "pt",
+            &[
+                "o", "os", "uma", "é", "com", "para", "que", "do", "da", "seu", "sua", "não", "em",
+                "no",
+            ],
+        ),
+        (
+            "nl",
+            &[
+                "de", "het", "een", "en", "is", "van", "met", "zijn", "die", "op", "niet", "voor",
+                "hij", "zij",
+            ],
+        ),
+        (
+            "tr",
+            &[
+                "bir", "ve", "bu", "ile", "için", "olan", "da", "de", "ama", "çok", "gibi", "onun",
+            ],
+        ),
     ];
     let words: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -412,7 +465,10 @@ mod tests {
             guess_lang("A young man sets out to find his father in a city that forgot the past."),
             Some("en")
         );
-        assert_eq!(guess_lang("مسلسل رمضان 2024 دراما عائلية جديدة"), Some("ar"));
+        assert_eq!(
+            guess_lang("مسلسل رمضان 2024 دراما عائلية جديدة"),
+            Some("ar")
+        );
         assert_eq!(guess_lang("Drama"), None);
     }
 

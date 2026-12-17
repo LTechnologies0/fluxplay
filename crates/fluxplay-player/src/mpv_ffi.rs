@@ -84,8 +84,10 @@ extern "C" {
         params: *const MpvRenderParam,
     ) -> c_int;
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
-    fn mpv_render_context_render(ctx: *mut mpv_render_context, params: *const MpvRenderParam)
-        -> c_int;
+    fn mpv_render_context_render(
+        ctx: *mut mpv_render_context,
+        params: *const MpvRenderParam,
+    ) -> c_int;
     fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     fn mpv_render_context_report_swap(ctx: *mut mpv_render_context);
     fn mpv_render_context_set_update_callback(
@@ -229,9 +231,7 @@ impl LibMpv {
             ));
         }
         #[cfg(target_os = "android")]
-        let _life = android_mpv_life()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _life = android_mpv_life().lock().unwrap_or_else(|e| e.into_inner());
         // libmpv requires LC_NUMERIC=C for property/option parsing — set every create
         // (locale may change; Windows LC_NUMERIC is not 1).
         {
@@ -347,11 +347,11 @@ impl LibMpv {
             },
         ];
         let mut render = ptr::null_mut();
-        mpv_err(unsafe {
-            mpv_render_context_create(&mut render, self.ctx, params.as_mut_ptr())
-        })?;
+        mpv_err(unsafe { mpv_render_context_create(&mut render, self.ctx, params.as_mut_ptr()) })?;
         if render.is_null() {
-            return Err(PlayerError::Backend("mpv_render_context_create null".into()));
+            return Err(PlayerError::Backend(
+                "mpv_render_context_create null".into(),
+            ));
         }
         self.render = render;
         // Own an Arc for the C callback so teardown cannot race a dangling as_ptr.
@@ -431,9 +431,7 @@ impl LibMpv {
         if p.is_null() {
             return None;
         }
-        let s = unsafe { CStr::from_ptr(p) }
-            .to_string_lossy()
-            .into_owned();
+        let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
         unsafe { mpv_free(p as *mut c_void) };
         Some(s)
     }
@@ -500,9 +498,7 @@ impl LibMpv {
         let h = (h.min(2160) & !1).max(2);
 
         let flags = unsafe { mpv_render_context_update(self.render) };
-        let dirty = self
-            .frame_dirty
-            .swap(false, Ordering::AcqRel)
+        let dirty = self.frame_dirty.swap(false, Ordering::AcqRel)
             || self.force_render
             || (flags & MPV_RENDER_UPDATE_FRAME) != 0
             || self.sw_w != w
@@ -676,9 +672,7 @@ impl LibMpv {
                 .spawn(move || {
                     #[cfg(target_os = "android")]
                     {
-                        let _life = android_mpv_life()
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let _life = android_mpv_life().lock().unwrap_or_else(|e| e.into_inner());
                     }
                     debug!("LibMpv terminate_destroy (async)");
                     unsafe { mpv_terminate_destroy(ctx_addr as *mut mpv_handle) };
@@ -690,9 +684,7 @@ impl LibMpv {
         self.free_render();
         if !self.ctx.is_null() {
             #[cfg(target_os = "android")]
-            let _life = android_mpv_life()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let _life = android_mpv_life().lock().unwrap_or_else(|e| e.into_inner());
             debug!("LibMpv terminate_destroy");
             unsafe { mpv_terminate_destroy(self.ctx) };
             self.ctx = ptr::null_mut();

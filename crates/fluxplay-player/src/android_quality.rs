@@ -433,10 +433,7 @@ impl AndroidDeviceCaps {
         } else {
             // Always consider common film/TV rates even if OEM omitted them.
             for c in [24.0, 25.0, 30.0, 50.0, 60.0] {
-                if !candidates
-                    .iter()
-                    .any(|h| (*h - c).abs() < 0.5)
-                {
+                if !candidates.iter().any(|h| (*h - c).abs() < 0.5) {
                     candidates.push(c);
                 }
             }
@@ -492,10 +489,7 @@ mod tests {
             refresh_hz: 120,
             ..Default::default()
         };
-        assert_eq!(
-            caps.select_present_mode(),
-            AndroidPresentMode::SurfaceEmbed
-        );
+        assert_eq!(caps.select_present_mode(), AndroidPresentMode::SurfaceEmbed);
     }
 
     #[test]
@@ -505,10 +499,7 @@ mod tests {
             cores: 4,
             ..Default::default()
         };
-        assert_eq!(
-            caps.select_present_mode(),
-            AndroidPresentMode::SurfaceEmbed
-        );
+        assert_eq!(caps.select_present_mode(), AndroidPresentMode::SurfaceEmbed);
     }
 
     #[test]

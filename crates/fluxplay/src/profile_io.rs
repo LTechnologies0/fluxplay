@@ -72,8 +72,7 @@ pub fn export_profile(source: &MediaSource, dest: &Path) -> Result<(), String> {
             let raw = serde_json::to_vec_pretty(&favs).unwrap_or_default();
             zip.start_file("favorites.json", opts)
                 .map_err(|e| format!("zip: {e}"))?;
-            zip.write_all(&raw)
-                .map_err(|e| format!("zip write: {e}"))?;
+            zip.write_all(&raw).map_err(|e| format!("zip write: {e}"))?;
         }
     }
 
@@ -207,7 +206,11 @@ pub fn import_profile(archive: &Path) -> Result<MediaSource, String> {
 
     // Rewrite source_id inside SQLite payloads is heavy; rows already tagged with old_id.
     // Remap source_id columns to new_id.
-    remap_catalog_source_id(&crate::storage::profile_catalog_path(new_id), old_id, new_id)?;
+    remap_catalog_source_id(
+        &crate::storage::profile_catalog_path(new_id),
+        old_id,
+        new_id,
+    )?;
 
     crate::storage::write_profile_source_json(&manifest.source);
     info!(%new_id, from = %old_id, "profile imported");
@@ -235,8 +238,11 @@ fn favorites_for_source(
         FavoriteId::Scoped(r) => r.source_id.is_some_and(|s| s != source_id),
         FavoriteId::Legacy(_) => false,
     };
-    let keep_unverifiable: Vec<FavoriteId> =
-        favorites.iter().filter(|f| !other_scoped(f)).cloned().collect();
+    let keep_unverifiable: Vec<FavoriteId> = favorites
+        .iter()
+        .filter(|f| !other_scoped(f))
+        .cloned()
+        .collect();
     let Ok(conn) = rusqlite::Connection::open(catalog) else {
         return keep_unverifiable;
     };
@@ -285,9 +291,7 @@ fn remap_catalog_source_id(path: &Path, old: Uuid, new: Uuid) -> Result<(), Stri
                 .prepare(&sql)
                 .map_err(|e| format!("remap {table} read: {e}"))?;
             let rows = stmt
-                .query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                })
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                 .map_err(|e| format!("remap {table} read: {e}"))?;
             let mut updates = Vec::new();
             for row in rows {

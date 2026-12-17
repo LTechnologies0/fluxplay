@@ -56,13 +56,19 @@ async fn main() {
         }
     };
     fails += check!(!b.channels.is_empty(), "live channels {}", b.channels.len()) as u32;
-    fails += check!(!b.categories.is_empty(), "categories {}", b.categories.len()) as u32;
+    fails += check!(
+        !b.categories.is_empty(),
+        "categories {}",
+        b.categories.len()
+    ) as u32;
     fails += check!(
         b.categories.iter().any(|c| c.content == ContentKind::Vod),
         "vod categories"
     ) as u32;
     fails += check!(
-        b.categories.iter().any(|c| c.content == ContentKind::Series),
+        b.categories
+            .iter()
+            .any(|c| c.content == ContentKind::Series),
         "series categories"
     ) as u32;
 

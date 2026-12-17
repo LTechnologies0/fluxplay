@@ -94,10 +94,7 @@ pub fn apply_network_settings(settings: &NetworkSettings) {
 }
 
 pub fn current_network_settings() -> NetworkSettings {
-    net_lock()
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    net_lock().lock().map(|g| g.clone()).unwrap_or_default()
 }
 
 /// Portal / Xtream client (Smarters UA, no env proxy).
@@ -208,9 +205,10 @@ impl Resolve for HickoryResolve {
         let host = name.as_str().trim_end_matches('.').to_string();
         let resolver = Arc::clone(&self.resolver);
         Box::pin(async move {
-            let lookup = resolver.lookup_ip(host).await.map_err(|e| {
-                std::io::Error::other(e.to_string())
-            })?;
+            let lookup = resolver
+                .lookup_ip(host)
+                .await
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
             let addrs: Addrs = Box::new(lookup.into_iter().map(|ip| SocketAddr::new(ip, 0)));
             Ok(addrs)
         })

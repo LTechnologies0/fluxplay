@@ -40,6 +40,7 @@ use tokio::io::AsyncWriteExt;
 /// streams forever.
 const MAX_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 /// Abort one attempt when the server sends nothing for this long (then retry).
+#[allow(dead_code)]
 const STALL_TIMEOUT: Duration = Duration::from_secs(45);
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 /// Fewer, larger writes: one `spawn_blocking` per MiB instead of per 16 KiB chunk.
@@ -66,7 +67,9 @@ const KNOWN_EXTENSIONS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub enum DownloadEvent {
     /// Destination chosen; bytes go to `part` until done.
-    Started { part: PathBuf },
+    Started {
+        part: PathBuf,
+    },
     /// `rate` in bytes/s (smoothed), 0 until measured.
     Progress {
         done: u64,
@@ -192,7 +195,11 @@ pub fn run(req: DownloadRequest) -> impl Stream<Item = DownloadEvent> {
         // Preloading while the viewer watches is a second stream: the panel
         // would revoke playback's on a single-stream account.
         let lease = if req.background {
-            match plan.account.try_lease().filter(|_| max_connections != Some(1)) {
+            match plan
+                .account
+                .try_lease()
+                .filter(|_| max_connections != Some(1))
+            {
                 Some(lease) => lease,
                 None => {
                     let _ = tx
@@ -750,11 +757,7 @@ async fn download_into(
     // Réutilise le client HTTP partagé (connexion pool, DNS, TLS) au lieu
     // d'en construire un nouveau à chaque téléchargement — reqwest::Client
     // est conçu pour être réutilisé sur toute la vie du programme.
-    let client = match fluxplay_providers::http_client::app_http(
-        "FluxPlay/Download",
-        20,
-        true,
-    ) {
+    let client = match fluxplay_providers::http_client::app_http("FluxPlay/Download", 20, true) {
         Ok(c) => c,
         Err(e) => return Err(format!("http client: {e}")),
     };
@@ -784,12 +787,24 @@ async fn download_into(
         };
         let outcome = match dest.as_mut().filter(|d| d.meta.todo.is_some()) {
             Some(d) => {
-                let validator = session.validator_from.and_then(|idx| {
-                    d.meta.validator().map(|v| (idx, v.to_owned()))
-                });
+                let validator = session
+                    .validator_from
+                    .and_then(|idx| d.meta.validator().map(|v| (idx, v.to_owned())));
                 parallel::run(&client, plan, d, None, session.url_idx, validator, tx).await
             }
-            None => attempt(&client, plan, &mut session, dir, &stem, &keys[0], &mut dest, tx).await,
+            None => {
+                attempt(
+                    &client,
+                    plan,
+                    &mut session,
+                    dir,
+                    &stem,
+                    &keys[0],
+                    &mut dest,
+                    tx,
+                )
+                .await
+            }
         };
         let after = match &dest {
             Some(d) => d.done().unwrap_or(before),
@@ -936,8 +951,13 @@ async fn attempt(
     }
 
     if dest.is_none() {
-        let ext = extension_for(resp.url().path(), header_str(&headers, header::CONTENT_TYPE));
-        let d = create_destination(dir, stem, ext, key).await.map_err(Fatal)?;
+        let ext = extension_for(
+            resp.url().path(),
+            header_str(&headers, header::CONTENT_TYPE),
+        );
+        let d = create_destination(dir, stem, ext, key)
+            .await
+            .map_err(Fatal)?;
         let _ = tx
             .send(DownloadEvent::Started {
                 part: d.part.clone(),
@@ -954,12 +974,14 @@ async fn attempt(
     if status == StatusCode::PARTIAL_CONTENT && plan.account.can_split() {
         if let Some(total) = total.filter(|t| t - offset >= plan.tuning.segmented_min) {
             // Preallocate (sparse) so every connection writes at its offset.
-            d.lock.set_len(total).map_err(|e| Fatal(format!("écriture disque : {e}")))?;
+            d.lock
+                .set_len(total)
+                .map_err(|e| Fatal(format!("écriture disque : {e}")))?;
             d.meta.todo = Some(vec![(offset, total)]);
             d.save_meta();
-            let validator = session.validator_from.and_then(|idx| {
-                d.meta.validator().map(|v| (idx, v.to_owned()))
-            });
+            let validator = session
+                .validator_from
+                .and_then(|idx| d.meta.validator().map(|v| (idx, v.to_owned())));
             let first = parallel::FirstResponse {
                 resp,
                 url_idx,
@@ -975,7 +997,8 @@ async fn attempt(
     // Sequential `.part`s grow at the end (the handle is not opened in append mode).
     std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0))
         .map_err(|e| Fatal(format!("écriture disque : {e}")))?;
-    let mut out = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, tokio::fs::File::from_std(file));
+    let mut out =
+        tokio::io::BufWriter::with_capacity(WRITE_BUFFER, tokio::fs::File::from_std(file));
     let mut done = d.len().map_err(Fatal)?;
     let mut meter = RateMeter::new(done);
     let _ = tx
@@ -1045,7 +1068,10 @@ async fn finish(d: Dest) -> Result<PathBuf, String> {
 }
 
 async fn free_final_name(path: &Path) -> Result<PathBuf, String> {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("FluxPlay");
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("FluxPlay");
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("mp4");
     for n in 2..1000 {
         let candidate = path.with_file_name(format!("{stem} ({n}).{ext}"));
@@ -1306,7 +1332,9 @@ pub fn sanitize_file_name(name: &str) -> String {
         .filter(|w| !w.chars().all(|c| c == '.'))
         .collect::<Vec<_>>()
         .join(" ");
-    let trimmed = collapsed.trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let trimmed = collapsed
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
     let mut out: String = trimmed.chars().take(150).collect();
     if out.is_empty() {
         out = "FluxPlay".into();
@@ -1421,7 +1449,9 @@ mod tests {
         let lib = Library::load(index);
         assert_eq!(lib.get(film_url), Some(film.as_path()));
         assert!(!lib.contains(ep_url));
-        assert!(lib.get("http://panel.example/movie/user/secret/3.mkv").is_none());
+        assert!(lib
+            .get("http://panel.example/movie/user/secret/3.mkv")
+            .is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1433,7 +1463,11 @@ mod tests {
         std::fs::write(&film, b"x").unwrap();
         std::fs::write(dir.join("Wish.mp4.part"), b"x").unwrap();
         assert_eq!(find_by_name(&dir, "Vaiana 2"), Some(film.clone()));
-        assert_eq!(find_by_name(&dir, "Wish"), None, "unfinished .part is not a download");
+        assert_eq!(
+            find_by_name(&dir, "Wish"),
+            None,
+            "unfinished .part is not a download"
+        );
         assert_eq!(
             local_play_url(&film).as_deref(),
             Some(format!("file://{}", film.display()).as_str())
@@ -1448,7 +1482,10 @@ mod tests {
     #[test]
     fn extension_prefers_url_then_content_type() {
         assert_eq!(extension_for("/movie/u/p/123.mkv", ""), "mkv");
-        assert_eq!(extension_for("/movie/u/p/123.MP4", "video/x-matroska"), "mp4");
+        assert_eq!(
+            extension_for("/movie/u/p/123.MP4", "video/x-matroska"),
+            "mp4"
+        );
         assert_eq!(extension_for("/movie/u/p/123", "video/x-matroska"), "mkv");
         assert_eq!(extension_for("/a.b.c/123", "video/mp2t"), "ts");
         assert_eq!(extension_for("/stream", ""), "mp4");
@@ -1485,7 +1522,9 @@ mod tests {
 
         let escaped = series_title_dir(&root, r"..\..\Windows\System32");
         assert!(escaped.starts_with(&root));
-        assert!(!escaped.components().any(|c| matches!(c, std::path::Component::ParentDir)));
+        assert!(!escaped
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir)));
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&other);
@@ -1519,9 +1558,18 @@ mod tests {
 
     #[test]
     fn episode_titles_do_not_double_tags() {
-        assert_eq!(episode_title("Dark", 1, 2, "Mensonges"), "Dark — S01E02 — Mensonges");
-        assert_eq!(episode_title("Dark", 1, 2, "Dark - S01E02"), "Dark - S01E02");
-        assert_eq!(episode_title("Dark", 1, 2, "s01e02 Mensonges"), "Dark — s01e02 Mensonges");
+        assert_eq!(
+            episode_title("Dark", 1, 2, "Mensonges"),
+            "Dark — S01E02 — Mensonges"
+        );
+        assert_eq!(
+            episode_title("Dark", 1, 2, "Dark - S01E02"),
+            "Dark - S01E02"
+        );
+        assert_eq!(
+            episode_title("Dark", 1, 2, "s01e02 Mensonges"),
+            "Dark — s01e02 Mensonges"
+        );
         assert_eq!(episode_title("Dark", 3, 10, " "), "Dark — S03E10");
     }
 
@@ -1542,7 +1590,10 @@ mod tests {
 
     #[test]
     fn content_range_parsing() {
-        assert_eq!(parse_content_range("bytes 100-199/1000"), Some((100, Some(1000))));
+        assert_eq!(
+            parse_content_range("bytes 100-199/1000"),
+            Some((100, Some(1000)))
+        );
         assert_eq!(parse_content_range("bytes 5-9/*"), Some((5, None)));
         assert_eq!(parse_content_range("items 1-2/3"), None);
     }
@@ -1569,7 +1620,9 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Reply {
         /// Honour `Range`; stop after `cut` bytes of the file (connection drop).
-        Serve { cut: Option<usize> },
+        Serve {
+            cut: Option<usize>,
+        },
         /// Ignore `Range` and send the whole file with 200.
         IgnoreRange,
         Status(u16),
@@ -1646,10 +1699,8 @@ mod tests {
     }
 
     fn scratch_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "fluxplay-dl-test-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fluxplay-dl-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -1677,15 +1728,31 @@ mod tests {
         let dir = scratch_dir("ok");
         let (mut tx, _rx) = mpsc::channel(256);
 
-        let first = download_into(&dir, "Vaiana 2: le film", &plan1(&srv.url), "UA", None, FAST, &mut tx)
-            .await
-            .unwrap();
+        let first = download_into(
+            &dir,
+            "Vaiana 2: le film",
+            &plan1(&srv.url),
+            "UA",
+            None,
+            FAST,
+            &mut tx,
+        )
+        .await
+        .unwrap();
         assert_eq!(first, dir.join("Vaiana 2 le film.mkv"));
         assert_eq!(std::fs::read(&first).unwrap(), body);
 
-        let second = download_into(&dir, "Vaiana 2: le film", &plan1(&srv.url), "UA", None, FAST, &mut tx)
-            .await
-            .unwrap();
+        let second = download_into(
+            &dir,
+            "Vaiana 2: le film",
+            &plan1(&srv.url),
+            "UA",
+            None,
+            FAST,
+            &mut tx,
+        )
+        .await
+        .unwrap();
         assert_eq!(second, dir.join("Vaiana 2 le film (2).mkv"));
         assert_eq!(std::fs::read(&first).unwrap(), body);
         assert!(leftovers(&dir).is_empty());
@@ -1699,7 +1766,10 @@ mod tests {
         let body = body(400_000);
         let srv = serve(
             body.clone(),
-            vec![Reply::Serve { cut: Some(150_000) }, Reply::Serve { cut: None }],
+            vec![
+                Reply::Serve { cut: Some(150_000) },
+                Reply::Serve { cut: None },
+            ],
         );
         let dir = scratch_dir("resume");
         let (mut tx, _rx) = mpsc::channel(256);
@@ -1725,14 +1795,25 @@ mod tests {
         };
         let srv = serve(
             body.clone(),
-            vec![Reply::Serve { cut: Some(100_000) }, Reply::Serve { cut: None }],
+            vec![
+                Reply::Serve { cut: Some(100_000) },
+                Reply::Serve { cut: None },
+            ],
         );
         let dir = scratch_dir("later");
         let (mut tx, _rx) = mpsc::channel(256);
 
-        assert!(download_into(&dir, "Plus tard", &plan1(&srv.url), "UA", None, no_retry, &mut tx)
-            .await
-            .is_err());
+        assert!(download_into(
+            &dir,
+            "Plus tard",
+            &plan1(&srv.url),
+            "UA",
+            None,
+            no_retry,
+            &mut tx
+        )
+        .await
+        .is_err());
         let partials = scan_partials(&dir);
         assert_eq!(
             partials.get(&url_key(&srv.url)),
@@ -1742,9 +1823,17 @@ mod tests {
             })
         );
 
-        let path = download_into(&dir, "Plus tard", &plan1(&srv.url), "UA", None, FAST, &mut tx)
-            .await
-            .unwrap();
+        let path = download_into(
+            &dir,
+            "Plus tard",
+            &plan1(&srv.url),
+            "UA",
+            None,
+            FAST,
+            &mut tx,
+        )
+        .await
+        .unwrap();
         assert_eq!(path, dir.join("Plus tard.mkv"));
         assert_eq!(std::fs::read(&path).unwrap(), body);
         assert!(leftovers(&dir).is_empty());
@@ -1762,9 +1851,17 @@ mod tests {
         let dir = scratch_dir("norange");
         let (mut tx, _rx) = mpsc::channel(256);
 
-        let path = download_into(&dir, "Sans plage", &plan1(&srv.url), "UA", None, FAST, &mut tx)
-            .await
-            .unwrap();
+        let path = download_into(
+            &dir,
+            "Sans plage",
+            &plan1(&srv.url),
+            "UA",
+            None,
+            FAST,
+            &mut tx,
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1830,7 +1927,9 @@ mod tests {
         let dir = scratch_dir("lock");
         std::fs::create_dir_all(&dir).unwrap();
         let keys = url_keys("http://x/1");
-        let held = create_destination(&dir, "Verrou", "mkv", &keys[0]).await.unwrap();
+        let held = create_destination(&dir, "Verrou", "mkv", &keys[0])
+            .await
+            .unwrap();
         held.save_meta();
         let err = find_resumable(&dir, &keys, "Verrou").err().unwrap();
         assert!(err.contains("autre fenêtre"));
@@ -1881,7 +1980,12 @@ mod tests {
 
     /// `pause` after every 32 KiB sent: 20 ms ≈ 1.6 MB/s per connection.
     fn range_server_paced(body: Arc<Vec<u8>>, cap: usize, pause: Duration) -> RangeServer {
-        range_server_gated(body, cap, Arc::new(move |_| pause), Arc::new(|_: &str| true))
+        range_server_gated(
+            body,
+            cap,
+            Arc::new(move |_| pause),
+            Arc::new(|_: &str| true),
+        )
     }
 
     /// Pause after each 32 KiB piece, given the bytes this connection already sent.
@@ -1925,7 +2029,10 @@ mod tests {
                     let req = String::from_utf8_lossy(&req).to_ascii_lowercase();
                     let path = req.split_whitespace().nth(1).unwrap_or("");
                     if !admit(path) {
-                        let _ = write!(s, "HTTP/1.1 509 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 509 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
                         return;
                     }
                     let range = req
@@ -1937,7 +2044,10 @@ mod tests {
                     let now = live.fetch_add(1, Ordering::SeqCst) + 1;
                     if now > cap {
                         live.fetch_sub(1, Ordering::SeqCst);
-                        let _ = write!(s, "HTTP/1.1 509 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 509 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
                         return;
                     }
                     top.fetch_max(now, Ordering::SeqCst);
@@ -1989,7 +2099,10 @@ mod tests {
         assert!(std::fs::read(&path).unwrap() == *body, "bytes identical");
         assert!(leftovers(&dir).is_empty());
         assert!(a.peak.load(Ordering::SeqCst) >= 3);
-        assert!(b.ranges.lock().unwrap().is_empty(), "a mirror would be one more stream");
+        assert!(
+            b.ranges.lock().unwrap().is_empty(),
+            "a mirror would be one more stream"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2073,7 +2186,11 @@ mod tests {
             .await
             .unwrap();
         assert!(std::fs::read(&path).unwrap() == *body);
-        assert_eq!(panel.tokens.load(Ordering::SeqCst), 1, "one token for every connection and span");
+        assert_eq!(
+            panel.tokens.load(Ordering::SeqCst),
+            1,
+            "one token for every connection and span"
+        );
         assert!(panel.node.peak.load(Ordering::SeqCst) >= 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2103,8 +2220,15 @@ mod tests {
             .unwrap();
         assert!(std::fs::read(&path).unwrap() == *body);
         // Without reopening: ~1.4 MB per connection at 160 KB/s, ~9 s.
-        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
-        assert!(panel.node.ranges.lock().unwrap().len() > 4, "connections reopened");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            panel.node.ranges.lock().unwrap().len() > 4,
+            "connections reopened"
+        );
         assert_eq!(panel.tokens.load(Ordering::SeqCst), 1, "on the same token");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2157,9 +2281,16 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), *body);
         let peak = srv.peak.load(Ordering::SeqCst);
-        assert!((2..=3).contains(&peak), "peak {peak}: grew from 1, never past the panel's 3");
+        assert!(
+            (2..=3).contains(&peak),
+            "peak {peak}: grew from 1, never past the panel's 3"
+        );
         let a = &plan.account;
-        assert!(a.cap() < 3, "the refused trial slot was given back (cap {})", a.cap());
+        assert!(
+            a.cap() < 3,
+            "the refused trial slot was given back (cap {})",
+            a.cap()
+        );
     }
 
     #[tokio::test]
@@ -2182,7 +2313,10 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), *body);
         // The server still counts a connection for a moment after the client drops it.
-        assert!(srv.peak.load(Ordering::SeqCst) >= 4, "grew from 1 to the ceiling");
+        assert!(
+            srv.peak.load(Ordering::SeqCst) >= 4,
+            "grew from 1 to the ceiling"
+        );
         let a = &plan.account;
         assert_eq!(a.ceiling(), 4, "nothing refused");
     }
@@ -2221,10 +2355,16 @@ mod tests {
             .unwrap();
         let mut expected = partial.clone();
         expected[700_000..1_200_000].copy_from_slice(&body[700_000..1_200_000]);
-        assert!(std::fs::read(&path).unwrap() == expected, "only the hole is written");
+        assert!(
+            std::fs::read(&path).unwrap() == expected,
+            "only the hole is written"
+        );
         for r in srv.ranges.lock().unwrap().iter() {
             let start: u64 = r.split_once('-').unwrap().0.parse().unwrap();
-            assert!((700_000..1_200_000).contains(&start), "only the hole is requested: {r}");
+            assert!(
+                (700_000..1_200_000).contains(&start),
+                "only the hole is requested: {r}"
+            );
         }
         assert!(leftovers(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2252,7 +2392,10 @@ mod tests {
         let b = "https://b.example:8443/movie/u/p/1.mkv";
         assert_eq!(url_key(a), url_key(b));
         assert_ne!(url_key(a), url_key("http://a.example/movie/u/p/2.mkv"));
-        assert_ne!(url_key("http://a.example/x.mp4"), url_key("http://b.example/x.mp4"));
+        assert_ne!(
+            url_key("http://a.example/x.mp4"),
+            url_key("http://b.example/x.mp4")
+        );
         assert_eq!(url_keys("http://a.example/x.mp4").len(), 1);
 
         let dir = scratch_dir("legacykey");
@@ -2262,7 +2405,11 @@ mod tests {
         let index = dir.join("downloads.index");
         std::fs::write(
             &index,
-            format!("{LIBRARY_MAGIC}\n{}\t{}\n", legacy_url_key(a), film.display()),
+            format!(
+                "{LIBRARY_MAGIC}\n{}\t{}\n",
+                legacy_url_key(a),
+                film.display()
+            ),
         )
         .unwrap();
         let mut lib = Library::load(index.clone());
@@ -2289,7 +2436,11 @@ mod tests {
         let back = Meta::read(&path).unwrap();
         assert_eq!(back, meta);
         assert_eq!(back.done(), Some(40));
-        std::fs::write(&path, "fluxplay-download 2\nkey=k\ntotal=100\ntodo=90-120\n").unwrap();
+        std::fs::write(
+            &path,
+            "fluxplay-download 2\nkey=k\ntotal=100\ntodo=90-120\n",
+        )
+        .unwrap();
         assert!(Meta::read(&path).is_none());
         std::fs::write(&path, "fluxplay-download 2\nkey=k\ntotal=100\ntodo=\n").unwrap();
         assert_eq!(Meta::read(&path).unwrap().done(), Some(100));
@@ -2308,13 +2459,19 @@ mod tests {
             .with_test_writer()
             .try_init();
         let state = crate::storage::load();
-        let source = state.sources.into_iter().find(|s| s.enabled).expect("a profile");
+        let source = state
+            .sources
+            .into_iter()
+            .find(|s| s.enabled)
+            .expect("a profile");
         let title = std::env::var("FLUXPLAY_DIAG_TITLE").unwrap_or_else(|_| "Matrix".into());
         let db = crate::storage::data_dir()
             .join("profiles")
             .join(source.id.to_string())
             .join("catalog.sqlite3");
-        let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let conn =
+            rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
         let payload: String = conn
             .query_row(
                 "SELECT payload FROM vod WHERE name LIKE ?1 LIMIT 1",
@@ -2340,11 +2497,21 @@ mod tests {
         tokio::pin!(events);
         let started = Instant::now();
         let mut last_print = Instant::now();
-        while started.elapsed() < Duration::from_secs(
-            std::env::var("FLUXPLAY_DIAG_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(70),
-        ) {
+        while started.elapsed()
+            < Duration::from_secs(
+                std::env::var("FLUXPLAY_DIAG_SECS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(70),
+            )
+        {
             match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
-                Ok(Some(DownloadEvent::Progress { done, rate, connections, .. })) => {
+                Ok(Some(DownloadEvent::Progress {
+                    done,
+                    rate,
+                    connections,
+                    ..
+                })) => {
                     if last_print.elapsed() >= Duration::from_secs(4) {
                         last_print = Instant::now();
                         eprintln!(

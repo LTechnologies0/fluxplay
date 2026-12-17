@@ -259,7 +259,8 @@ impl XtreamClient {
                     } else if check_auth(&value).is_ok() {
                         // The auth answer echoes the password; the disk cache does not need it.
                         let mut stored = value.clone();
-                        if let Some(ui) = stored.get_mut("user_info").and_then(|u| u.as_object_mut())
+                        if let Some(ui) =
+                            stored.get_mut("user_info").and_then(|u| u.as_object_mut())
                         {
                             ui.remove("password");
                         }
@@ -328,7 +329,10 @@ impl XtreamClient {
         self.server_info_loaded = true;
         Ok(auth
             .pointer("/user_info/max_connections")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            })
             .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n > 0))
     }
@@ -338,11 +342,7 @@ impl XtreamClient {
         let Some(si) = auth.get("server_info") else {
             return;
         };
-        let host = si
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim();
+        let host = si.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
         if host.is_empty() {
             return;
         }
@@ -352,7 +352,11 @@ impl XtreamClient {
             .unwrap_or("http");
         let port_of = |key: &str| {
             si.get(key)
-                .and_then(|v| v.as_str().map(|s| s.trim().to_string()).or_else(|| v.as_u64().map(|n| n.to_string())))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(|s| s.trim().to_string())
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                })
                 .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         };
         let port = if proto.eq_ignore_ascii_case("https") {
@@ -405,7 +409,10 @@ impl XtreamClient {
 
     /// Movies and episodes are files: HLS is a live-only output on most panels.
     fn vod_ext<'a>(&self, container: Option<&'a str>) -> &'a str {
-        container.map(str::trim).filter(|c| !c.is_empty()).unwrap_or("mp4")
+        container
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .unwrap_or("mp4")
     }
 
     /// `{stream_base}/{kind}/{user}/{pass}/{id}.{ext}` with each segment percent-encoded,
@@ -416,8 +423,12 @@ impl XtreamClient {
         u.set_fragment(None);
         let file = format!("{stream_id}.{ext}");
         if let Ok(mut seg) = u.path_segments_mut() {
-            seg.pop_if_empty()
-                .extend([kind, self.username.as_str(), self.password.as_str(), file.as_str()]);
+            seg.pop_if_empty().extend([
+                kind,
+                self.username.as_str(),
+                self.password.as_str(),
+                file.as_str(),
+            ]);
         }
         u.to_string()
     }
@@ -453,7 +464,10 @@ impl XtreamClient {
         self.server_info_loaded = true;
 
         // Parallel catalog headers (live streams + all category lists).
-        fluxplay_core::profiler!(step = "catalog_headers", "parallel live/vod/series categories");
+        fluxplay_core::profiler!(
+            step = "catalog_headers",
+            "parallel live/vod/series categories"
+        );
         let (live_cats, live, vod_cats, series_cats) = tokio::join!(
             self.get_json(Some("get_live_categories")),
             self.get_json(Some("get_live_streams")),
@@ -563,10 +577,8 @@ impl XtreamClient {
         categories: &[Category],
     ) -> (Vec<VodItem>, Vec<SeriesItem>) {
         let _prof = Stopwatch::start("xtream_vod_series_full");
-        let (vod_dump, series_dump) = tokio::join!(
-            self.try_load_all_vod(),
-            self.try_load_all_series(),
-        );
+        let (vod_dump, series_dump) =
+            tokio::join!(self.try_load_all_vod(), self.try_load_all_series(),);
 
         let mut vod = vod_dump.unwrap_or_default();
         let mut series = series_dump.unwrap_or_default();
@@ -937,12 +949,18 @@ impl XtreamClient {
             .get("releaseDate")
             .or_else(|| info.get("release_date"))
             .or_else(|| info.get("year"))
-            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+            .and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            })
             .map(|s| s.trim().chars().take(4).collect::<String>())
             .filter(|s| s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()));
-        let rating = info
-            .get("rating")
-            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n:.1}"))));
+        let rating = info.get("rating").and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
+        });
         let runtime = info.get("episode_run_time").and_then(json_text);
         let rated = content_age(&info);
         let genre = info.get("genre").and_then(|v| match v {
@@ -984,9 +1002,7 @@ impl XtreamClient {
                             .and_then(|v| v.as_str())
                             .map(str::to_string)
                             .or_else(|| {
-                                ep.get("id")
-                                    .and_then(|v| v.as_u64())
-                                    .map(|n| n.to_string())
+                                ep.get("id").and_then(|v| v.as_u64()).map(|n| n.to_string())
                             })
                             .unwrap_or_default();
                         if id.trim().is_empty() {
@@ -1001,7 +1017,8 @@ impl XtreamClient {
                         let episode_num = ep
                             .get("episode_num")
                             .and_then(|v| {
-                                v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                                v.as_u64()
+                                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
                             })
                             .and_then(|n| u32::try_from(n).ok())
                             .unwrap_or(0);
@@ -1147,13 +1164,11 @@ impl XtreamClient {
             })
             .and_then(|s| portal_year(&s));
 
-        let rating = info
-            .get("rating")
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
-            });
+        let rating = info.get("rating").and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
+        });
 
         let genre = info.get("genre").and_then(|v| match v {
             Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
@@ -1241,9 +1256,11 @@ impl XtreamClient {
             awards: None,
             language: None,
             country,
-            category_id: movie
-                .get("category_id")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))),
+            category_id: movie.get("category_id").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            }),
             source_id: Some(self.source_id),
             added: None,
             backdrop: None,
@@ -1262,8 +1279,8 @@ impl XtreamClient {
         let account = format!("{}\0{}", self.username, self.password);
         let key = crate::api_cache::key(self.portal.as_str(), &account, "get_series", &[]);
         let ttl = crate::api_cache::ttl_for_action(Some("get_series"));
-        let value = tokio::runtime::Handle::current()
-            .block_on(crate::api_cache::get_fresh(&key, ttl))?;
+        let value =
+            tokio::runtime::Handle::current().block_on(crate::api_cache::get_fresh(&key, ttl))?;
         let Value::Array(arr) = value else {
             return None;
         };
@@ -1339,9 +1356,7 @@ async fn parallel_map_categories(
     }
     info!(
         cats = category_ids.len(),
-        parallel,
-        vod,
-        "parallel category prefetch start"
+        parallel, vod, "parallel category prefetch start"
     );
     let mut set = tokio::task::JoinSet::new();
     let mut idx = 0usize;
@@ -1490,15 +1505,19 @@ struct XcSeries {
 
 /// `user_info.auth` as a number, whether the panel sends `1` or `"1"`.
 fn auth_flag(auth: &Value) -> Option<i64> {
-    auth.pointer("/user_info/auth")
-        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+    auth.pointer("/user_info/auth").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    })
 }
 
 /// Refused credentials (`auth: 0`) and dead accounts (Expired / Banned / Disabled) fail here
 /// instead of producing a catalog whose every stream answers 401/403.
 fn check_auth(auth: &Value) -> Result<()> {
     if auth_flag(auth) == Some(0) {
-        return Err(ProviderError::Auth("Xtream auth failed (identifiants ou panel)".into()));
+        return Err(ProviderError::Auth(
+            "Xtream auth failed (identifiants ou panel)".into(),
+        ));
     }
     let status = auth
         .pointer("/user_info/status")
@@ -1771,7 +1790,10 @@ fn airdate_text(nested: &Value, ep: &Value) -> Option<String> {
             } else if full.is_none() {
                 full = Some(day.to_string());
             }
-        } else if year.is_none() && raw.chars().take(4).all(|c| c.is_ascii_digit()) && raw.len() >= 4 {
+        } else if year.is_none()
+            && raw.chars().take(4).all(|c| c.is_ascii_digit())
+            && raw.len() >= 4
+        {
             year = Some(raw.chars().take(4).collect());
         }
     }
@@ -1784,8 +1806,13 @@ mod tests {
     use serde_json::json;
 
     fn client() -> XtreamClient {
-        XtreamClient::from_credentials(uuid::Uuid::nil(), "http://panel.example:8080", "u".into(), "p".into())
-            .unwrap()
+        XtreamClient::from_credentials(
+            uuid::Uuid::nil(),
+            "http://panel.example:8080",
+            "u".into(),
+            "p".into(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1817,9 +1844,14 @@ mod tests {
         c.password = "a/b?c#d e".into();
         let url = c.vod_stream_url("42", "mkv");
         assert!(url.ends_with("/movie/u/a%2Fb%3Fc%23d%20e/42.mkv"), "{url}");
-        assert!(url.contains(&format!("/u/{}/", crate::xtream_url::path_segment(&c.password))));
+        assert!(url.contains(&format!(
+            "/u/{}/",
+            crate::xtream_url::path_segment(&c.password)
+        )));
         c.password = "p".into();
-        assert!(c.live_stream_url("1", "ts").ends_with(":8080/live/u/p/1.ts"));
+        assert!(c
+            .live_stream_url("1", "ts")
+            .ends_with(":8080/live/u/p/1.ts"));
     }
 
     #[test]
@@ -1866,7 +1898,10 @@ mod tests {
             &portal,
             &json!({ "info": { "movie_image": "/images/ep.jpg" } }),
         );
-        assert_eq!(still.as_deref(), Some("http://panel.example:8080/images/ep.jpg"));
+        assert_eq!(
+            still.as_deref(),
+            Some("http://panel.example:8080/images/ep.jpg")
+        );
     }
 
     #[test]
@@ -1915,7 +1950,10 @@ mod tests {
         .unwrap();
         assert_eq!(live.stream_id, "101");
         assert_eq!(live.name, "TF1 HD");
-        assert_eq!(live.stream_icon.as_deref(), Some("http://cdn.example/icons/tf1.png"));
+        assert_eq!(
+            live.stream_icon.as_deref(),
+            Some("http://cdn.example/icons/tf1.png")
+        );
         assert_eq!(live.category_id.as_deref(), Some("1"));
         assert_eq!(live.epg_channel_id.as_deref(), Some("tf1.fr"));
         assert_eq!(live.container_extension.as_deref(), Some("m3u8"));

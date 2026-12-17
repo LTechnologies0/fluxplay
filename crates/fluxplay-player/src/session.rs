@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::backend::{BackendId, MediaTrack, NativePlayer, PlayOptions, VideoRect};
-use crate::{PlayerError, route, url_endpoint, RoutedStream};
+use crate::{route, url_endpoint, PlayerError, RoutedStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -396,7 +396,17 @@ fn audio_codes_match(want: &str, have: &str) -> bool {
 
 fn audio_names(lang: &str) -> &'static [&'static str] {
     match lang {
-        "fr" | "fre" | "fra" => &["français", "francais", "french", "vf", "vff", "truefrench", "fr", "fre", "fra"],
+        "fr" | "fre" | "fra" => &[
+            "français",
+            "francais",
+            "french",
+            "vf",
+            "vff",
+            "truefrench",
+            "fr",
+            "fre",
+            "fra",
+        ],
         "en" | "eng" => &["anglais", "english", "en", "eng"],
         "ja" | "jpn" => &["japonais", "japanese", "ja", "jpn"],
         "es" | "spa" | "esp" => &["espagnol", "spanish", "es", "spa"],
@@ -1355,7 +1365,10 @@ impl StreamSession {
 
     pub fn toggle_ontop(&mut self) {
         let next = !self.ontop;
-        info!(ontop = next, "StreamSession::ontop (mpv prop; iced window handled by UI)");
+        info!(
+            ontop = next,
+            "StreamSession::ontop (mpv prop; iced window handled by UI)"
+        );
         match self.native.set_ontop(next) {
             Ok(()) => self.ontop = next,
             Err(e) => warn!(error = %e, "ontop unsupported"),
@@ -1679,7 +1692,7 @@ fn looks_like_opening(title: &str) -> bool {
 }
 
 thread_local! {
-    static GRID_BUF: RefCell<Vec<f32>> = RefCell::new(Vec::new());
+    static GRID_BUF: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
 fn sample_luma_grid(w: u32, h: u32, pitch: u32, rgba: &[u8]) -> Vec<f32> {

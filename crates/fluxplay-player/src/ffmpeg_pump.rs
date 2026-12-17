@@ -173,10 +173,9 @@ impl FfmpegPump {
                             if let Ok(mut slot) = latest_t.lock() {
                                 if let Some(old) = slot.replace(Slot { frame, gen }) {
                                     if let FrameData::Cpu(buf) = old.frame.data {
-                                        let _ = recycled_t
-                                            .lock()
-                                            .ok()
-                                            .and_then(|mut r| Some(r.get_or_insert(buf)));
+                                        if let Ok(mut r) = recycled_t.lock() {
+                                            r.get_or_insert(buf);
+                                        }
                                     }
                                 }
                             }
@@ -208,14 +207,45 @@ impl FfmpegPump {
     }
 
     pub fn set_target(&self, w: u32, h: u32) {
-        self.want_w.store((w.clamp(2, 3840) & !1).max(2), Ordering::Relaxed);
-        self.want_h.store((h.clamp(2, 2160) & !1).max(2), Ordering::Relaxed);
+        self.want_w
+            .store((w.clamp(2, 3840) & !1).max(2), Ordering::Relaxed);
+        self.want_h
+            .store((h.clamp(2, 2160) & !1).max(2), Ordering::Relaxed);
         // Réveille la boucle pump pour qu'elle reprenne avec la nouvelle taille.
         let (lock, cvar) = &*self.wake;
-        if let Ok(mut g) = lock.lock() {
+        if let Ok(g) = lock.lock() {
             drop(g);
             cvar.notify_all();
         }
+    }
+
+    /// Arrête le boucle pump et attend sa fin (join).
+    ///
+    /// Le thread pump vérifie `stop` au début de chaque itération et attend au
+    /// plus ~10 ms sur le condition variable, donc ce join bloque l'UI moins de
+    /// ~10 ms. C'est indispensable pour éviter un use-after-free : le décodeur
+    /// (`LibFfmpeg`) ne doit être libéré qu'une fois le pump arrêté.
+    fn stop_inner(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
+        let (lock, cvar) = &*self.wake;
+        if let Ok(g) = lock.lock() {
+            drop(g);
+            cvar.notify_all();
+        }
+        if let Some(join) = self.join.take() {
+            // Le pump ne touche plus LibFfmpeg après ce point. join() est safe
+            // car le thread sort en <10 ms (stop == true).
+            let _ = join.join();
+        }
+    }
+
+    /// Arrête le pump et consume self. À appeler **avant** de drop `LibFfmpeg`.
+    #[allow(dead_code)] // public API; NativePlayer::stop uses Drop instead
+    pub fn stop(mut self) {
+        self.stop_inner();
+        // self est droppé en fin de fonction → Drop::drop ré-appelle stop_inner()
+        // mais self.join est déjà None, donc c'est un no-op.
     }
 
     pub fn needs_redraw(&self) -> bool {
@@ -241,7 +271,11 @@ impl FfmpegPump {
 #[cfg(unix)]
 fn attach_slots(ff: &LibFfmpeg, (w, h, bpc): (u32, u32, u32)) -> Option<GpuSet> {
     let stage = video_stage()?;
-    let layout = if bpc == 2 { PixelLayout::P010 } else { PixelLayout::Nv12 };
+    let layout = if bpc == 2 {
+        PixelLayout::P010
+    } else {
+        PixelLayout::Nv12
+    };
     let Some(exported) = stage.export_slots(GPU_SLOTS, layout, w, h) else {
         info!("GPU stage cannot export buffers — decoded frames go through RAM");
         return None;
@@ -265,20 +299,6 @@ fn attach_slots(_ff: &LibFfmpeg, _need: (u32, u32, u32)) -> Option<GpuSet> {
 
 impl Drop for FfmpegPump {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        // Réveille la boucle pump pour qu'elle voie stop == true et sorte.
-        let (lock, cvar) = &*self.wake;
-        if let Ok(mut g) = lock.lock() {
-            drop(g);
-            cvar.notify_all();
-        }
-        if let Some(join) = self.join.take() {
-            // Ne JAMAIS bloquer le thread appelant (souvent l'UI) avec
-            // join() : si le thread pump est bloqué sur un appel C ffmpeg,
-            // on gèle l'UI. On détache le thread ; il s'arrêtera tout seul
-            // quand stop == true. Le pump garde son Arc<LibFfmpeg> propre,
-            // donc le décodeur reste valide jusqu'à l'arrêt du pump.
-            std::mem::forget(join);
-        }
+        self.stop_inner();
     }
 }

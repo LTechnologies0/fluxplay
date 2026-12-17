@@ -85,7 +85,11 @@ pub fn parse_link(text: &str) -> Option<ParsedLink> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
-    let onion = p.next().map(str::trim).filter(|s| s.ends_with(".onion")).map(str::to_string);
+    let onion = p
+        .next()
+        .map(str::trim)
+        .filter(|s| s.ends_with(".onion"))
+        .map(str::to_string);
     let room = p.next().unwrap_or("").trim().to_string();
     Some(ParsedLink {
         port,
@@ -270,7 +274,11 @@ fn serve(events: mpsc::Sender<PartyEvent>, orders: Receiver<Order>) {
         .ok();
 
     let wan_state = Arc::clone(&state);
-    let lan_ip = addrs.iter().find(|ip| is_private(ip)).cloned().unwrap_or_default();
+    let lan_ip = addrs
+        .iter()
+        .find(|ip| is_private(ip))
+        .cloned()
+        .unwrap_or_default();
     std::thread::Builder::new()
         .name("fp-wan".into())
         .spawn(move || {
@@ -407,7 +415,12 @@ fn apply_order(state: &Arc<Shared>, order: Order) {
 }
 
 fn emit_room(state: &Shared) {
-    let code = state.code.lock().ok().map(|c| c.clone()).unwrap_or_default();
+    let code = state
+        .code
+        .lock()
+        .ok()
+        .map(|c| c.clone())
+        .unwrap_or_default();
     let people = state.people.lock().map(|n| *n).unwrap_or(0);
     let _ = state.events.send(PartyEvent::Room {
         code,
@@ -516,7 +529,9 @@ fn relay_loop(state: Arc<Shared>, bin: PathBuf, url: String, gen: u64) {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = state.events.send(PartyEvent::Status(format!("ffmpeg: {e}")));
+                let _ = state
+                    .events
+                    .send(PartyEvent::Status(format!("ffmpeg: {e}")));
                 state.broadcasting.store(false, Ordering::Relaxed);
                 return;
             }
@@ -561,9 +576,9 @@ fn relay_loop(state: Arc<Shared>, bin: PathBuf, url: String, gen: u64) {
         if produced || encode {
             if state.gen.load(Ordering::Relaxed) == gen {
                 state.broadcasting.store(false, Ordering::Relaxed);
-                let _ = state.events.send(PartyEvent::Status(
-                    "La diffusion s'est arrêtée.".into(),
-                ));
+                let _ = state
+                    .events
+                    .send(PartyEvent::Status("La diffusion s'est arrêtée.".into()));
                 emit_room(&state);
             }
             return;
@@ -714,7 +729,11 @@ fn ensure_tier(state: &Arc<Shared>, height: u16) -> bool {
     true
 }
 
-fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) -> std::io::Result<()> {
+fn handle_client(
+    mut sock: TcpStream,
+    _peer: SocketAddr,
+    state: &Arc<Shared>,
+) -> std::io::Result<()> {
     sock.set_read_timeout(Some(Duration::from_secs(8)))?;
     let mut buf = vec![0u8; 8192];
     let mut got = 0usize;
@@ -727,7 +746,10 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
                     break;
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
                 break;
             }
             Err(e) => return Err(e),
@@ -747,7 +769,12 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
     match path {
         "/health" => write_text(&mut sock, 200, "ok"),
         "/v1/status" => {
-            let code = state.code.lock().ok().map(|c| c.clone()).unwrap_or_default();
+            let code = state
+                .code
+                .lock()
+                .ok()
+                .map(|c| c.clone())
+                .unwrap_or_default();
             let people = state.people.lock().map(|n| *n).unwrap_or(0);
             let on = state.broadcasting.load(Ordering::Relaxed);
             write_text(
@@ -763,7 +790,10 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
                 "mute" => Some(RemoteOp::Mute),
                 "next" => Some(RemoteOp::Next),
                 "prev" => Some(RemoteOp::Prev),
-                "seek" => q.get("secs").and_then(|s| s.parse().ok()).map(RemoteOp::Seek),
+                "seek" => q
+                    .get("secs")
+                    .and_then(|s| s.parse().ok())
+                    .map(RemoteOp::Seek),
                 "volume" => q
                     .get("delta")
                     .and_then(|s| s.parse().ok())
@@ -788,7 +818,12 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
         }
         "/v1/cinema/join" => {
             let want = q.get("c").map(String::as_str).unwrap_or("");
-            let code = state.code.lock().ok().map(|c| c.clone()).unwrap_or_default();
+            let code = state
+                .code
+                .lock()
+                .ok()
+                .map(|c| c.clone())
+                .unwrap_or_default();
             if code.is_empty() || want != code {
                 return write_text(&mut sock, 404, "salle inconnue");
             }
@@ -809,7 +844,12 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
                 state.port, state.token, code
             );
             let onion_line = onion
-                .map(|id| format!("onion=http://{id}/v1/cinema/live.ts?k={}&c={}&h=0\n", state.token, code))
+                .map(|id| {
+                    format!(
+                        "onion=http://{id}/v1/cinema/live.ts?k={}&c={}&h=0\n",
+                        state.token, code
+                    )
+                })
                 .unwrap_or_default();
             write_text(
                 &mut sock,
@@ -828,7 +868,12 @@ fn handle_client(mut sock: TcpStream, _peer: SocketAddr, state: &Arc<Shared>) ->
         }
         "/v1/cinema/live.ts" => {
             let want = q.get("c").map(String::as_str).unwrap_or("");
-            let code = state.code.lock().ok().map(|c| c.clone()).unwrap_or_default();
+            let code = state
+                .code
+                .lock()
+                .ok()
+                .map(|c| c.clone())
+                .unwrap_or_default();
             if code.is_empty() || want != code {
                 return write_text(&mut sock, 404, "salle inconnue");
             }
@@ -982,7 +1027,10 @@ fn local_ipv4() -> Vec<String> {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .unwrap_or_default();
     if text.is_empty() {
-        if let Ok(outp) = Command::new("ip").args(["-4", "-o", "addr", "show"]).output() {
+        if let Ok(outp) = Command::new("ip")
+            .args(["-4", "-o", "addr", "show"])
+            .output()
+        {
             if let Ok(text) = String::from_utf8(outp.stdout) {
                 for line in text.lines() {
                     for word in line.split_whitespace() {
@@ -1111,7 +1159,8 @@ fn default_gateway() -> Option<String> {
 
 fn nat_pmp(gateway: &str, port: u16) -> Option<String> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
+    sock.set_read_timeout(Some(Duration::from_millis(800)))
+        .ok()?;
     let addr = format!("{gateway}:5351");
     sock.send_to(&[0, 0], &addr).ok()?;
     let mut buf = [0u8; 32];
@@ -1137,7 +1186,8 @@ fn nat_pmp(gateway: &str, port: u16) -> Option<String> {
 
 fn upnp_map(port: u16, lan_ip: &str) -> Option<String> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.set_read_timeout(Some(Duration::from_millis(1200))).ok()?;
+    sock.set_read_timeout(Some(Duration::from_millis(1200)))
+        .ok()?;
     let _ = sock.set_broadcast(true);
     let search = b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
     sock.send_to(search, "239.255.255.250:1900").ok()?;
@@ -1295,7 +1345,8 @@ fn publish_onion(port: u16) -> Option<String> {
 }
 
 fn add_onion(control: &str, port: u16) -> Option<String> {
-    let mut sock = TcpStream::connect_timeout(&control.parse().ok()?, Duration::from_millis(400)).ok()?;
+    let mut sock =
+        TcpStream::connect_timeout(&control.parse().ok()?, Duration::from_millis(400)).ok()?;
     sock.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
     sock.set_write_timeout(Some(Duration::from_secs(3))).ok()?;
     let cookie = tor_cookie();
@@ -1332,7 +1383,9 @@ fn read_tor(sock: &mut TcpStream) -> Option<String> {
             Ok(n) => {
                 got.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&got);
-                if text.lines().any(|l| l.starts_with("250 ") || l.starts_with("515") || l.starts_with("551"))
+                if text
+                    .lines()
+                    .any(|l| l.starts_with("250 ") || l.starts_with("515") || l.starts_with("551"))
                 {
                     return Some(text.into_owned());
                 }
@@ -1374,9 +1427,8 @@ fn tor_cookie() -> Option<String> {
 
 /// Blocking call used from a worker: remote buttons and "rejoindre".
 pub fn http_get(link: &ParsedLink, path_and_query: &str) -> Result<(String, String), String> {
-    let req = format!(
-        "GET {path_and_query} HTTP/1.1\r\nHost: fluxplay\r\nConnection: close\r\n\r\n"
-    );
+    let req =
+        format!("GET {path_and_query} HTTP/1.1\r\nHost: fluxplay\r\nConnection: close\r\n\r\n");
     if let Some((body, via)) = try_clear(link, req.as_bytes()) {
         return Ok((body, via));
     }
@@ -1391,7 +1443,13 @@ pub fn http_get(link: &ParsedLink, path_and_query: &str) -> Result<(String, Stri
 fn try_clear(link: &ParsedLink, req: &[u8]) -> Option<(String, String)> {
     let mut hosts = link.addrs.clone();
     hosts.push("127.0.0.1".into());
-    hosts.sort_by_key(|h| if is_private(h) || h.starts_with("127.") { 0 } else { 1 });
+    hosts.sort_by_key(|h| {
+        if is_private(h) || h.starts_with("127.") {
+            0
+        } else {
+            1
+        }
+    });
     hosts.dedup();
     for host in hosts {
         let wait = if is_private(&host) || host.starts_with("127.") {
@@ -1535,7 +1593,9 @@ pub fn playable(url: &str) -> String {
                 let _ = client.set_read_timeout(Some(Duration::from_secs(5)));
                 let mut buf = [0u8; 2048];
                 let _ = client.read(&mut buf);
-                let req = format!("GET {req_path} HTTP/1.1\r\nHost: {onion}\r\nConnection: close\r\n\r\n");
+                let req = format!(
+                    "GET {req_path} HTTP/1.1\r\nHost: {onion}\r\nConnection: close\r\n\r\n"
+                );
                 if remote.write_all(req.as_bytes()).is_err() {
                     return;
                 }
@@ -1561,7 +1621,10 @@ pub fn materialize_play(body: &str, via: &str, link: &ParsedLink) -> Option<Stri
         return Some(playable(onion));
     }
     let host = if via == "127.0.0.1" {
-        link.addrs.first().map(String::as_str).unwrap_or("127.0.0.1")
+        link.addrs
+            .first()
+            .map(String::as_str)
+            .unwrap_or("127.0.0.1")
     } else {
         via
     };

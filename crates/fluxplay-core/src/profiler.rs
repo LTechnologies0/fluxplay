@@ -269,8 +269,12 @@ impl Drop for InteractionGuard {
     fn drop(&mut self) {
         let sample = self.before.take().map(|before| {
             let after = ProcSnapshot::capture();
-            let sample =
-                InteractionSample::from_delta(self.kind, std::mem::take(&mut self.name), &before, &after);
+            let sample = InteractionSample::from_delta(
+                self.kind,
+                std::mem::take(&mut self.name),
+                &before,
+                &after,
+            );
             sample.emit();
             sample
         });
@@ -376,7 +380,6 @@ pub struct GuiProfiler {
     pub last_update: Option<InteractionSample>,
     pub last_view: Option<InteractionSample>,
 }
-
 
 impl GuiProfiler {
     pub fn mark_view_sample(&mut self, sample: InteractionSample) {
@@ -546,8 +549,12 @@ impl ResourceStopwatch {
             return;
         }
         let now = ProcSnapshot::capture();
-        let sample =
-            InteractionSample::from_delta("task", format!("{}::{step}", self.name), &self.before, &now);
+        let sample = InteractionSample::from_delta(
+            "task",
+            format!("{}::{step}", self.name),
+            &self.before,
+            &now,
+        );
         tracing::trace!(
             target: "profiler",
             name = self.name,

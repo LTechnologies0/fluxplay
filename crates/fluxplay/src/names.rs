@@ -236,8 +236,28 @@ fn code_info(code: &str) -> Option<LangInfo> {
 fn is_platform_tag(code: &str) -> bool {
     matches!(
         code.to_ascii_uppercase().as_str(),
-        "NF" | "AP" | "DS" | "DST" | "TOD" | "DSTV" | "HBO" | "OSN" | "CAM" | "TS" | "4K" | "4KL" | "HD"
-            | "UHD" | "FHD" | "SD" | "AMZ" | "TB" | "VP" | "ATSP" | "SUB" | "VO" | "RAW"
+        "NF" | "AP"
+            | "DS"
+            | "DST"
+            | "TOD"
+            | "DSTV"
+            | "HBO"
+            | "OSN"
+            | "CAM"
+            | "TS"
+            | "4K"
+            | "4KL"
+            | "HD"
+            | "UHD"
+            | "FHD"
+            | "SD"
+            | "AMZ"
+            | "TB"
+            | "VP"
+            | "ATSP"
+            | "SUB"
+            | "VO"
+            | "RAW"
     )
 }
 
@@ -363,9 +383,9 @@ fn fold_upper(word: &str) -> String {
 
 /// Short words that read better title-cased (`FOR ADULTS` → `For Adults`).
 const SHORT_WORDS: &[&str] = &[
-    "THE", "AND", "FOR", "ALL", "NEW", "TOP", "OF", "LES", "DES", "DU", "DE", "LA", "LE",
-    "ET", "EL", "LOS", "DEL", "MY", "ONE", "BOX", "FUN", "KID", "AL", "DI", "DA", "UND",
-    "DER", "DIE", "DAS", "MIX", "LIVE",
+    "THE", "AND", "FOR", "ALL", "NEW", "TOP", "OF", "LES", "DES", "DU", "DE", "LA", "LE", "ET",
+    "EL", "LOS", "DEL", "MY", "ONE", "BOX", "FUN", "KID", "AL", "DI", "DA", "UND", "DER", "DIE",
+    "DAS", "MIX", "LIVE",
 ];
 
 /// Acronyms / brands kept as-is when a label is title-cased.
@@ -452,8 +472,7 @@ pub fn titlecase_if_shouting(s: &str) -> String {
 fn is_code_token(s: &str) -> bool {
     let n = s.chars().count();
     (1..=8).contains(&n)
-        && s
-            .chars()
+        && s.chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '-' | '+'))
         && s.chars().any(|c| c.is_ascii_alphabetic() || c == '+')
 }
@@ -531,12 +550,9 @@ pub fn parse_category(raw: &str) -> CategoryInfo {
         lang.langs = kw.langs;
     }
 
-    let title = titlecase_if_shouting(cleaned.trim_matches(|c: char| c == '-' || c == '|' || c == ' '));
-    CategoryInfo {
-        code,
-        title,
-        lang,
-    }
+    let title =
+        titlecase_if_shouting(cleaned.trim_matches(|c: char| c == '-' || c == '|' || c == ' '));
+    CategoryInfo { code, title, lang }
 }
 
 /// Sidebar label: `FR · Sport UHD`, `Original Netflix Multi`, `18+ · Adults`.
@@ -698,16 +714,13 @@ pub fn in_category_shelf(
 ) -> bool {
     let (base, shelf) = category_shelf(selected);
     match shelf {
-        CategoryShelf::Plain => {
-            item_cat == Some(base) && !(strip_adult && is_adult_anime(name))
-        }
+        CategoryShelf::Plain => item_cat == Some(base) && !(strip_adult && is_adult_anime(name)),
         CategoryShelf::Manga => item_cat == Some(base) && !is_adult_anime(name),
         CategoryShelf::Adult => {
             if !is_adult_anime(name) {
                 return false;
             }
-            item_cat == Some(base)
-                || item_cat.is_some_and(|c| adult_pool.iter().any(|id| id == c))
+            item_cat == Some(base) || item_cat.is_some_and(|c| adult_pool.iter().any(|id| id == c))
         }
     }
 }
@@ -904,8 +917,7 @@ fn split_item_prefix(s: &str) -> Option<(&str, &str)> {
     if !s[..j].ends_with(' ') {
         if let Some(k) = s[j + 1..].find(" -").map(|k| k + j + 1) {
             let sub = &s[j + 1..k];
-            if (2..=3).contains(&sub.len()) && is_code_token(sub) && code_info(&s[..j]).is_some()
-            {
+            if (2..=3).contains(&sub.len()) && is_code_token(sub) && code_info(&s[..j]).is_some() {
                 j = k + 1;
             }
         }
@@ -918,7 +930,8 @@ fn split_item_prefix(s: &str) -> Option<(&str, &str)> {
         is_code_token(p)
             && (code_info(p).is_some()
                 || is_platform_tag(p)
-                || p.split_once('-').is_some_and(|(a, _)| code_info(a).is_some()))
+                || p.split_once('-')
+                    .is_some_and(|(a, _)| code_info(a).is_some()))
     });
     if !valid {
         return None;
@@ -1046,8 +1059,24 @@ fn apply_tag(lang: &mut LangInfo, tag: &str) {
 fn is_scene_noise(tok: &str) -> bool {
     matches!(
         tok.to_ascii_lowercase().as_str(),
-        "1080p" | "720p" | "480p" | "2160p" | "web-dl" | "webrip" | "web" | "bluray" | "bdrip"
-            | "hdtv" | "dvdrip" | "x264" | "x265" | "h" | "hevc" | "aac2" | "ddp2" | "dual"
+        "1080p"
+            | "720p"
+            | "480p"
+            | "2160p"
+            | "web-dl"
+            | "webrip"
+            | "web"
+            | "bluray"
+            | "bdrip"
+            | "hdtv"
+            | "dvdrip"
+            | "x264"
+            | "x265"
+            | "h"
+            | "hevc"
+            | "aac2"
+            | "ddp2"
+            | "dual"
     )
 }
 
@@ -1079,8 +1108,7 @@ fn undot_release_name(t: &str) -> Option<(String, Option<String>)> {
         .filter(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic))
         .count();
     let words_ok = single_letters * 2 < kept.len();
-    (words_ok && !kept.is_empty() && (stopped || kept.len() >= 2))
-        .then(|| (kept.join(" "), year))
+    (words_ok && !kept.is_empty() && (stopped || kept.len() >= 2)).then(|| (kept.join(" "), year))
 }
 
 /// Peel locale tags, quality tags and the year from the end until stable.
@@ -1096,7 +1124,10 @@ fn peel_tail(t: &mut String, lang: &mut LangInfo, year: &mut Option<String>) {
                 continue;
             }
         }
-        if let Some((suf, tag)) = GLUED_UPPER_SUFFIXES.iter().find(|(suf, _)| t.ends_with(suf)) {
+        if let Some((suf, tag)) = GLUED_UPPER_SUFFIXES
+            .iter()
+            .find(|(suf, _)| t.ends_with(suf))
+        {
             if t.len() > suf.len() {
                 t.truncate(t.len() - suf.len());
                 apply_tag(lang, tag);
@@ -1176,7 +1207,10 @@ fn strip_leading_quality(mut t: &str) -> &str {
     loop {
         let first = t.split_whitespace().next().unwrap_or("");
         if !t.trim().contains(' ')
-            || !matches!(first.to_ascii_lowercase().as_str(), "4k" | "4kl" | "uhd" | "hd" | "fhd")
+            || !matches!(
+                first.to_ascii_lowercase().as_str(),
+                "4k" | "4kl" | "uhd" | "hd" | "fhd"
+            )
         {
             return t;
         }
@@ -1270,7 +1304,10 @@ pub fn episode_display(series: &str, raw: &str, episode_num: u32) -> String {
         if prefix.is_empty() || t.len() <= prefix.len() {
             continue;
         }
-        if t.get(..prefix.len()).map(|h| h.eq_ignore_ascii_case(prefix)).unwrap_or(false) {
+        if t.get(..prefix.len())
+            .map(|h| h.eq_ignore_ascii_case(prefix))
+            .unwrap_or(false)
+        {
             t = &t[prefix.len()..];
             break;
         }
@@ -1385,7 +1422,10 @@ mod tests {
             category_label("✪ ORIGINAL NETFLIX  MULTI"),
             "Original Netflix Multi"
         );
-        assert_eq!(category_label("|IT| ✪ Anno 2010 2019"), "IT · Anno 2010 2019");
+        assert_eq!(
+            category_label("|IT| ✪ Anno 2010 2019"),
+            "IT · Anno 2010 2019"
+        );
         assert_eq!(
             category_label("|EN| ✪ PREMIER LEAGUE ᵁᴴᴰ/ᴴᴰ"),
             "EN · Premier League UHD/HD"
@@ -1419,7 +1459,10 @@ mod tests {
     #[test]
     fn film_titles() {
         let t = parse_item_title("FR - Olga (2021)");
-        assert_eq!((t.title.as_str(), t.year.as_deref()), ("Olga", Some("2021")));
+        assert_eq!(
+            (t.title.as_str(), t.year.as_deref()),
+            ("Olga", Some("2021"))
+        );
         assert!(t.lang.matches("fr"));
 
         let t = parse_item_title("AR - AR - Sweet November  (2001)");
@@ -1427,18 +1470,27 @@ mod tests {
         assert!(t.lang.matches("ar"));
 
         let t = parse_item_title("ES - He Even Has Your Eyes - 2017_esp");
-        assert_eq!((t.title.as_str(), t.year.as_deref()), ("He Even Has Your Eyes", Some("2017")));
+        assert_eq!(
+            (t.title.as_str(), t.year.as_deref()),
+            ("He Even Has Your Eyes", Some("2017"))
+        );
 
         assert_eq!(display_title("FR - The Grill (2024) VOST"), "The Grill");
         assert_eq!(display_title("FR - Love Me (2025)  MULTI"), "Love Me");
-        assert_eq!(display_title("DE - Rules Don't Apply (2016)_de"), "Rules Don't Apply");
+        assert_eq!(
+            display_title("DE - Rules Don't Apply (2016)_de"),
+            "Rules Don't Apply"
+        );
         assert_eq!(
             display_title("NO - Beck 45 - 58 Minutes - 2022"),
             "Beck 45 - 58 Minutes"
         );
         assert_eq!(display_title("FR -4KL American Sniper"), "American Sniper");
         assert_eq!(display_title("FR -uhd Matrix"), "Matrix");
-        assert_eq!(display_title("Beasts of No Nation - 2015"), "Beasts of No Nation");
+        assert_eq!(
+            display_title("Beasts of No Nation - 2015"),
+            "Beasts of No Nation"
+        );
         assert_eq!(
             display_title("EN - Pokémon: Pikachu's Winter Vacation (1998)"),
             "Pokémon: Pikachu's Winter Vacation"
@@ -1462,7 +1514,10 @@ mod tests {
         assert!(t.lang.multi && t.lang.langs.has("fr"));
         assert_eq!(display_title("The English  4k (2022) FR"), "The English");
         assert_eq!(display_title("Kadının.Senfonisi TB"), "Kadının Senfonisi");
-        assert_eq!(display_title("Hello Tomorrow! (US)_sub"), "Hello Tomorrow! (US)");
+        assert_eq!(
+            display_title("Hello Tomorrow! (US)_sub"),
+            "Hello Tomorrow! (US)"
+        );
         assert_eq!(display_title("S.W.A.T."), "S.W.A.T.");
         assert!(!parse_item_title("Chosen").lang.is_known());
     }
@@ -1470,12 +1525,19 @@ mod tests {
     #[test]
     fn episodes() {
         assert_eq!(
-            episode_display("Stranger Things_fr", "Stranger Things - S01E01 - Chapter One", 1),
+            episode_display(
+                "Stranger Things_fr",
+                "Stranger Things - S01E01 - Chapter One",
+                1
+            ),
             "Chapter One"
         );
         assert_eq!(episode_display("Dark", "S02E03", 3), "Épisode 3");
         assert_eq!(episode_display("Dark", "Episode 4", 4), "Épisode 4");
-        assert_eq!(episode_display("Dark", "Dark S01 E05 Vérités", 5), "Vérités");
+        assert_eq!(
+            episode_display("Dark", "Dark S01 E05 Vérités", 5),
+            "Vérités"
+        );
         assert_eq!(episode_display("Lupin", "Chapitre 1", 1), "Chapitre 1");
         assert_eq!(episode_display("Dark", "Episode", 2), "Épisode 2");
     }
@@ -1485,12 +1547,24 @@ mod tests {
         let c = parse_channel("|FR| RMC Story ᵁᴴᴰ");
         assert_eq!(c.name, "RMC Story UHD");
         assert!(c.lang.matches("fr"));
-        assert_eq!(display_channel("ES: CANAL EXTREMADURA"), "CANAL EXTREMADURA");
-        assert_eq!(display_channel("FR|| L'ÉQUIPE LIVE 5 FHD"), "L'ÉQUIPE LIVE 5 FHD");
-        assert_eq!(display_channel("NOW| SKY CINEMA SUSPENSE ᵁᴴᴰ"), "SKY CINEMA SUSPENSE UHD");
+        assert_eq!(
+            display_channel("ES: CANAL EXTREMADURA"),
+            "CANAL EXTREMADURA"
+        );
+        assert_eq!(
+            display_channel("FR|| L'ÉQUIPE LIVE 5 FHD"),
+            "L'ÉQUIPE LIVE 5 FHD"
+        );
+        assert_eq!(
+            display_channel("NOW| SKY CINEMA SUSPENSE ᵁᴴᴰ"),
+            "SKY CINEMA SUSPENSE UHD"
+        );
         assert_eq!(display_channel("DE ▎ PROTIME MOVIE"), "PROTIME MOVIE");
         assert!(parse_channel("PRIME-DE | No Event").lang.matches("de"));
-        assert_eq!(display_channel("Bein Sports 5 |-12H|"), "Bein Sports 5 |-12H|");
+        assert_eq!(
+            display_channel("Bein Sports 5 |-12H|"),
+            "Bein Sports 5 |-12H|"
+        );
         assert_eq!(
             display_channel("NASCAR: No 19 Chase Briscoe"),
             "NASCAR: No 19 Chase Briscoe"
@@ -1510,43 +1584,76 @@ mod tests {
         assert_eq!(display_channel("|RU| | TV 1000 Ruskino"), "TV 1000 Ruskino");
         assert_eq!(display_channel("|MYᴴᴰ| MBC Drama ᴴᴰ"), "MBC Drama HD");
         assert_eq!(display_channel("|Venezuela| TVES"), "TVES");
-        assert!(parse_channel("|UK.VIP|SKY MOVIES PREMIERE ᵁᴴᴰ").lang.matches("en"));
-        assert_eq!(display_channel("|قصص النساء في القرآن |قصص"), "قصص النساء في القرآن |قصص");
+        assert!(parse_channel("|UK.VIP|SKY MOVIES PREMIERE ᵁᴴᴰ")
+            .lang
+            .matches("en"));
+        assert_eq!(
+            display_channel("|قصص النساء في القرآن |قصص"),
+            "قصص النساء في القرآن |قصص"
+        );
         assert_eq!(display_channel("|EN KIDZ 2"), "EN KIDZ 2");
     }
 
     #[test]
     fn corpus_regressions() {
-        assert_eq!(display_title("IN-TE - Oka Chinna Prema Katha  (2020)"), "Oka Chinna Prema Katha");
-        assert!(parse_item_title("IN-TA - Sabdham - 2025").lang.matches("hi"));
+        assert_eq!(
+            display_title("IN-TE - Oka Chinna Prema Katha  (2020)"),
+            "Oka Chinna Prema Katha"
+        );
+        assert!(parse_item_title("IN-TA - Sabdham - 2025")
+            .lang
+            .matches("hi"));
         assert_eq!(display_title("DST - Spud - 2010"), "Spud");
         assert_eq!(
             display_title("EN -4k EN - Bad Boys 3 Bad Boys For Life 4K (2020)"),
             "Bad Boys 3 Bad Boys For Life"
         );
-        assert_eq!(display_title("RU - Ru - Only Me is Normal (2021)"), "Only Me is Normal");
+        assert_eq!(
+            display_title("RU - Ru - Only Me is Normal (2021)"),
+            "Only Me is Normal"
+        );
         assert_eq!(display_title("IT -uhd Hala (ᵁᴴᴰ)"), "Hala");
-        assert_eq!(display_title("IT - I tre moschettieri | 1948"), "I tre moschettieri");
+        assert_eq!(
+            display_title("IT - I tre moschettieri | 1948"),
+            "I tre moschettieri"
+        );
         assert_eq!(display_title("BG - Hannah*s Law (2012)"), "Hannah's Law");
-        assert_eq!(display_title("ES - Agente Z - Misterio En El Zoo (2020) (LA)"), "Agente Z - Misterio En El Zoo");
+        assert_eq!(
+            display_title("ES - Agente Z - Misterio En El Zoo (2020) (LA)"),
+            "Agente Z - Misterio En El Zoo"
+        );
         assert_eq!(
             display_title("NO - Hur.många.lingon.finns.det.i.världen.2011.1080p.TV2.WEB-DL"),
             "Hur många lingon finns det i världen"
         );
-        assert_eq!(display_title("She_Gives_Me_What_You_Can_t"), "She Gives Me What You Can t");
+        assert_eq!(
+            display_title("She_Gives_Me_What_You_Can_t"),
+            "She Gives Me What You Can t"
+        );
         let t = parse_item_title("MOCRO MAFFIA: KOMT GOED (2021)_NL");
-        assert_eq!((t.title.as_str(), t.year.as_deref()), ("MOCRO MAFFIA: KOMT GOED", Some("2021")));
+        assert_eq!(
+            (t.title.as_str(), t.year.as_deref()),
+            ("MOCRO MAFFIA: KOMT GOED", Some("2021"))
+        );
         assert!(t.lang.matches("nl"));
-        assert!(parse_item_title("Être famille d'accueil_qb").lang.matches("fr"));
+        assert!(parse_item_title("Être famille d'accueil_qb")
+            .lang
+            .matches("fr"));
         assert_eq!(display_title("Doom Patrol-SE"), "Doom Patrol");
         assert_eq!(display_title("Dancing Queens (2023) NO"), "Dancing Queens");
         assert_eq!(display_title("JUST SAY NO"), "JUST SAY NO");
         assert_eq!(display_title("Sol Yanım (SUB) -eng"), "Sol Yanım");
         // Origin tags stay: they tell versions apart and are not the audio language.
         assert_eq!(display_title("هل ستكون منا؟ (TR)"), "هل ستكون منا؟ (TR)");
-        assert_eq!(display_title("House of Cards (US)_msub"), "House of Cards (US)");
+        assert_eq!(
+            display_title("House of Cards (US)_msub"),
+            "House of Cards (US)"
+        );
         assert_eq!(category_label("|FR| ANIMATION"), "FR · Animation · enfants");
-        assert_eq!(category_label("|FR| ANIMATION DISNEY"), "FR · Animation Disney");
+        assert_eq!(
+            category_label("|FR| ANIMATION DISNEY"),
+            "FR · Animation Disney"
+        );
         assert_eq!(category_label("|FR| ANIMATION HERO"), "FR · Animation Hero");
         assert_eq!(
             category_label("|FR| FAMILLES ET ENFANTS"),
@@ -1555,7 +1662,9 @@ mod tests {
         assert_eq!(category_label("|FR| MANGA ET ANIME"), "FR · Manga Et Anime");
         assert_eq!(shelf_label("|FR| MANGA ET ANIME", false), "FR · Manga");
         assert_eq!(shelf_label("|FR| MANGA | ANIME", true), "FR · Animé adulte");
-        assert!(is_adult_anime("|FR| South Park (Ne convient pas aux enfants)"));
+        assert!(is_adult_anime(
+            "|FR| South Park (Ne convient pas aux enfants)"
+        ));
         assert!(is_adult_anime("|FR| Prison school (VOST)"));
         assert!(is_adult_anime("|FR| Hellsing Ultimate (VOST)"));
         assert!(is_adult_anime("Archer"));
@@ -1581,7 +1690,9 @@ mod tests {
         assert!(is_adult_anime("|FR| Diable malgrè lui (MULTI)"));
         assert!(is_adult_anime("|FR| Ce monde ne m'aura pas (MULTI)"));
         assert!(is_adult_anime("|FR| Daria"));
-        assert!(is_adult_anime("|FR| Trailer Park Boys: The Animated Series"));
+        assert!(is_adult_anime(
+            "|FR| Trailer Park Boys: The Animated Series"
+        ));
         assert!(!is_adult_anime("|FR| Désenchantées"));
         assert!(!is_adult_anime("|FR| Le casse de Central Park"));
         assert!(!is_adult_anime("|FR| Panique à Central Park"));
@@ -1636,9 +1747,15 @@ mod tests {
             &[],
             true
         ));
-        assert_eq!(category_label("|IT| ANIMAZIONE"), "IT · Animazione · enfants");
+        assert_eq!(
+            category_label("|IT| ANIMAZIONE"),
+            "IT · Animazione · enfants"
+        );
         assert_eq!(category_label("|PT| ANIMAÇÃO"), "PT · Animação · enfants");
-        assert_eq!(category_label("|FR| ANIMATION | FAMILIAL"), "FR · Animation | Familial");
+        assert_eq!(
+            category_label("|FR| ANIMATION | FAMILIAL"),
+            "FR · Animation | Familial"
+        );
         assert_eq!(category_audience("|FR| NOUVEAUTES"), 0);
         assert_eq!(category_audience("|FR| BOX OFFICE 2025"), 0);
         assert_eq!(category_audience("|FR| ANIMATION"), 1);
@@ -1651,7 +1768,10 @@ mod tests {
         assert_eq!(category_audience("|IT| BOX-OFFICE 2024"), 0);
         assert!(parse_category("|FR| HENTAI").lang.adult);
         assert_eq!(category_label("|TR| ✪ ROMANTİK"), "TR · Romantik");
-        assert_eq!(category_label("|EN| ✪ GANGSTER|MAFIA"), "EN · Gangster|Mafia");
+        assert_eq!(
+            category_label("|EN| ✪ GANGSTER|MAFIA"),
+            "EN · Gangster|Mafia"
+        );
         assert!(parse_category("|AS| ✪ KANNADA").lang.matches("hi"));
     }
 
@@ -1661,7 +1781,11 @@ mod tests {
         let item = parse_item_title("Hello Tomorrow! (US)_sub").lang;
         assert!(!item_matches(item, cat, "fr"));
         let netflix = parse_category("✪ ORIGINAL NETFLIX  MULTI").lang;
-        assert!(item_matches(parse_item_title("Your Life is a Joke (2021) NF").lang, netflix, "fr"));
+        assert!(item_matches(
+            parse_item_title("Your Life is a Joke (2021) NF").lang,
+            netflix,
+            "fr"
+        ));
         let fr_in_multi = parse_item_title("DE - Chosen").lang;
         assert!(!item_matches(fr_in_multi, netflix, "fr"));
     }

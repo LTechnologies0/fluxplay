@@ -8,8 +8,8 @@
 //!
 //! IPTV portals are **not** queried here (see Xtream `get_vod_info`).
 
-use std::sync::OnceLock;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use fluxplay_core::models::{SeriesItem, VodItem};
@@ -237,12 +237,65 @@ fn is_lang_tag(head: &str) -> bool {
     let u = head.to_ascii_uppercase();
     if matches!(
         u.as_str(),
-        "EN" | "FR" | "DE" | "IT" | "ES" | "PL" | "AR" | "SE" | "NL" | "GR" | "IN" | "PT"
-            | "TR" | "RU" | "XX" | "XXX" | "NF" | "NRC" | "DK" | "SC" | "AF" | "ALB" | "PK"
-            | "ID" | "MX" | "US" | "UK" | "VO" | "VF" | "MULTI" | "EX" | "DS" | "NO" | "FI"
-            | "HU" | "RO" | "CZ" | "SK" | "BG" | "HR" | "RS" | "UA" | "JP" | "KR" | "CN"
-            | "BR" | "LAT" | "BIA" | "BAT" | "ONE" | "ALF" | "AZ" | "ZA" | "HQ" | "HE"
-            | "SUB" | "RAW" | "CAM" | "WEB" | "BLU"
+        "EN" | "FR"
+            | "DE"
+            | "IT"
+            | "ES"
+            | "PL"
+            | "AR"
+            | "SE"
+            | "NL"
+            | "GR"
+            | "IN"
+            | "PT"
+            | "TR"
+            | "RU"
+            | "XX"
+            | "XXX"
+            | "NF"
+            | "NRC"
+            | "DK"
+            | "SC"
+            | "AF"
+            | "ALB"
+            | "PK"
+            | "ID"
+            | "MX"
+            | "US"
+            | "UK"
+            | "VO"
+            | "VF"
+            | "MULTI"
+            | "EX"
+            | "DS"
+            | "NO"
+            | "FI"
+            | "HU"
+            | "RO"
+            | "CZ"
+            | "SK"
+            | "BG"
+            | "HR"
+            | "RS"
+            | "UA"
+            | "JP"
+            | "KR"
+            | "CN"
+            | "BR"
+            | "LAT"
+            | "BIA"
+            | "BAT"
+            | "ONE"
+            | "ALF"
+            | "AZ"
+            | "ZA"
+            | "HQ"
+            | "HE"
+            | "SUB"
+            | "RAW"
+            | "CAM"
+            | "WEB"
+            | "BLU"
     ) {
         return true;
     }
@@ -260,7 +313,10 @@ fn strip_leading_quality(s: &str) -> String {
     let mut parts: Vec<&str> = s.split_whitespace().collect();
     while let Some(first) = parts.first() {
         let l = first.to_ascii_lowercase();
-        if matches!(l.as_str(), "4k" | "4kl" | "uhd" | "hdr" | "hd" | "sd" | "cam" | "ts") {
+        if matches!(
+            l.as_str(),
+            "4k" | "4kl" | "uhd" | "hdr" | "hd" | "sd" | "cam" | "ts"
+        ) {
             parts.remove(0);
         } else {
             break;
@@ -275,9 +331,31 @@ fn strip_trailing_locale_tags(s: &str) -> String {
     for _ in 0..3 {
         let lower = out.to_ascii_lowercase();
         let suffixes = [
-            "_sub", "-sub", "_fr", "-fr", "_eng", "-eng", "_vo", "-vo", "_vf", "-vf", "_vostfr",
-            "-vostfr", "--it", "-it", "--de", "-de", "--es", "-es", "-mx", "_mx", "-us", "_multi",
-            "-multi", " multi-sub", "[multi-sub]",
+            "_sub",
+            "-sub",
+            "_fr",
+            "-fr",
+            "_eng",
+            "-eng",
+            "_vo",
+            "-vo",
+            "_vf",
+            "-vf",
+            "_vostfr",
+            "-vostfr",
+            "--it",
+            "-it",
+            "--de",
+            "-de",
+            "--es",
+            "-es",
+            "-mx",
+            "_mx",
+            "-us",
+            "_multi",
+            "-multi",
+            " multi-sub",
+            "[multi-sub]",
         ];
         let mut stripped = false;
         for suf in suffixes {
@@ -563,7 +641,10 @@ fn http() -> reqwest::Client {
         env!("CARGO_PKG_VERSION")
     );
     fluxplay_providers::app_http(&ua, 14, false).unwrap_or_else(|e| {
-        warn!("http client builder failed, falling back to bare client: {}", e);
+        warn!(
+            "http client builder failed, falling back to bare client: {}",
+            e
+        );
         // Never panic on a metadata lookup (release is panic=abort): fall
         // back to a bare client, like the image loader does.
         reqwest::Client::builder()
@@ -626,7 +707,10 @@ impl ApiGate {
             Ok(mut last) => {
                 let now = Instant::now();
                 let wait = last
-                    .map(|t| self.min_interval.saturating_sub(now.saturating_duration_since(t)))
+                    .map(|t| {
+                        self.min_interval
+                            .saturating_sub(now.saturating_duration_since(t))
+                    })
                     .unwrap_or(Duration::ZERO);
                 *last = Some(now + wait);
                 wait
@@ -670,7 +754,6 @@ fn itunes_gate() -> &'static ApiGate {
     static G: OnceLock<ApiGate> = OnceLock::new();
     G.get_or_init(|| ApiGate::new("itunes", 200))
 }
-
 
 pub fn imdb_title_url(imdb_id: &str) -> String {
     let id = imdb_id.trim();
@@ -791,7 +874,9 @@ async fn wiki_portrait(name: &str) -> Option<String> {
                 warn!(%name, host = %host, error = %fluxplay_providers::redact_error(&e), "wiki_portrait json");
                 continue;
             }
-        }) else { continue };
+        }) else {
+            continue;
+        };
         if let Some(src) = body
             .get("thumbnail")
             .and_then(|t| t.get("source"))
@@ -1045,9 +1130,10 @@ async fn imdb_title_art(title: &str) -> Option<(Option<String>, Option<String>, 
         .iter()
         .find(|it| {
             is_title(it)
-                && it.l.as_deref().is_some_and(|l| {
-                    l.eq_ignore_ascii_case(title) || titles_same(l, title)
-                })
+                && it
+                    .l
+                    .as_deref()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(title) || titles_same(l, title))
         })
         .or_else(|| {
             body.d.iter().find(|it| {
@@ -1169,7 +1255,13 @@ fn clean_known_for(s: &str) -> Option<String> {
         return None;
     }
     let lower = s.to_ascii_lowercase();
-    for prefix in ["actor, ", "actress, ", "acteur, ", "actrice, ", "producer, "] {
+    for prefix in [
+        "actor, ",
+        "actress, ",
+        "acteur, ",
+        "actrice, ",
+        "producer, ",
+    ] {
         if let Some(rest) = lower.strip_prefix(prefix) {
             let rest = s[s.len() - rest.len()..].trim();
             return (!rest.is_empty()).then(|| rest.to_string());
@@ -1207,10 +1299,7 @@ async fn wikidata_person_qid(name: &str) -> Option<String> {
             .label
             .as_deref()
             .is_some_and(|l| l.eq_ignore_ascii_case(name));
-        let person = hit
-            .description
-            .as_deref()
-            .is_some_and(looks_like_person);
+        let person = hit.description.as_deref().is_some_and(looks_like_person);
         if label_ok && person {
             return hit.id.clone().filter(|id| is_qid(id));
         }
@@ -1224,9 +1313,25 @@ async fn wikidata_person_qid(name: &str) -> Option<String> {
 fn looks_like_person(desc: &str) -> bool {
     let d = desc.to_ascii_lowercase();
     [
-        "actor", "actress", "acteur", "actrice", "réalisat", "realisat", "director",
-        "producer", "producteur", "productrice", "comédien", "comedien", "comedian",
-        "screenwriter", "scénariste", "doubleur", "doubleuse", "seiyu", "voice",
+        "actor",
+        "actress",
+        "acteur",
+        "actrice",
+        "réalisat",
+        "realisat",
+        "director",
+        "producer",
+        "producteur",
+        "productrice",
+        "comédien",
+        "comedien",
+        "comedian",
+        "screenwriter",
+        "scénariste",
+        "doubleur",
+        "doubleuse",
+        "seiyu",
+        "voice",
     ]
     .iter()
     .any(|w| d.contains(w))
@@ -1471,7 +1576,11 @@ fn titles_same(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    let (short, long) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
     short.len() >= 8 && long.contains(short.as_str())
 }
 
@@ -1568,11 +1677,7 @@ pub async fn enrich_vod(name: &str) -> Option<MetaPatch> {
 /// 2. iTunes Search (poster/year)
 /// 3. TVMaze (series cast/plot)
 /// 4. Wikipedia summary (plot)
-pub async fn enrich_title_full(
-    name: &str,
-    kind: &str,
-    imdb_id: Option<&str>,
-) -> Option<MetaPatch> {
+pub async fn enrich_title_full(name: &str, kind: &str, imdb_id: Option<&str>) -> Option<MetaPatch> {
     let q = parse_title_query(name);
     debug!(%name, title = %q.title, year = ?q.year, %kind, "enrich_title_full");
     let mut patch = MetaPatch::default();
@@ -1642,9 +1747,7 @@ pub async fn enrich_title_full(
         patch.year = q.year.clone();
     }
     if patch.rated.is_none() {
-        if let Some(code) =
-            wikidata_rating(&q.title, q.year.as_deref(), kind == "series").await
-        {
+        if let Some(code) = wikidata_rating(&q.title, q.year.as_deref(), kind == "series").await {
             patch.rated = Some(code);
         }
     }
@@ -1681,8 +1784,7 @@ pub fn needs_vod_enrich(v: &VodItem) -> bool {
 }
 
 pub fn needs_full_credits(actors: Option<&str>, plot: Option<&str>) -> bool {
-        actors.map(|s| s.is_empty()).unwrap_or(true)
-        || plot.map(|s| s.len() < 40).unwrap_or(true)
+    actors.map(|s| s.is_empty()).unwrap_or(true) || plot.map(|s| s.len() < 40).unwrap_or(true)
 }
 
 async fn tvmaze_show(name: &str) -> Option<MetaPatch> {
@@ -1736,8 +1838,14 @@ async fn tvmaze_show(name: &str) -> Option<MetaPatch> {
         .map(|s| strip_html(&s))
         .filter(|s| !s.is_empty());
     let poster = show.image.and_then(|i| i.medium.or(i.original));
-    let rating = show.rating.and_then(|r| r.average).map(|a| format!("{a:.1}"));
-    let imdb_id = show.externals.and_then(|e| e.imdb).filter(|id| !id.is_empty());
+    let rating = show
+        .rating
+        .and_then(|r| r.average)
+        .map(|a| format!("{a:.1}"));
+    let imdb_id = show
+        .externals
+        .and_then(|e| e.imdb)
+        .filter(|id| !id.is_empty());
     let actors = if let Some(id) = show.id {
         tvmaze_cast(id).await
     } else {
@@ -1997,7 +2105,11 @@ pub fn set_tmdb_token(key: Option<String>) {
             .trim_start_matches("bearer ")
             .trim()
             .to_string();
-        if t.is_empty() { None } else { Some(t) }
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
     });
     if let Ok(mut g) = cell.lock() {
         *g = cleaned;
@@ -2061,7 +2173,9 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
     let path = if series {
         format!("/tv/{id}?language={lang}&append_to_response=credits,content_ratings,external_ids,videos,keywords")
     } else {
-        format!("/movie/{id}?language={lang}&append_to_response=credits,release_dates,videos,keywords")
+        format!(
+            "/movie/{id}?language={lang}&append_to_response=credits,release_dates,videos,keywords"
+        )
     };
     let body = tmdb_json(&path).await?;
     if from_imdb.is_none() {
@@ -2071,9 +2185,10 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
             body.get("original_title").and_then(|v| v.as_str()),
             body.get("original_name").and_then(|v| v.as_str()),
         ];
-        let matched = labels.iter().flatten().any(|label| {
-            titles_same(label, &q.title) || title_overlap(&q.title, label)
-        });
+        let matched = labels
+            .iter()
+            .flatten()
+            .any(|label| titles_same(label, &q.title) || title_overlap(&q.title, label));
         if !matched {
             return None;
         }
@@ -2086,7 +2201,8 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
         poster: tmdb_poster(&body),
         backdrop: tmdb_backdrop(&body),
         rating: tmdb_vote(&body),
-        imdb_id: tmdb_imdb(&body).or_else(|| imdb_id.filter(|s| s.starts_with("tt")).map(str::to_string)),
+        imdb_id: tmdb_imdb(&body)
+            .or_else(|| imdb_id.filter(|s| s.starts_with("tt")).map(str::to_string)),
         actors,
         director,
         writer,
@@ -2103,12 +2219,24 @@ pub async fn tmdb_fiche(name: &str, kind: &str, imdb_id: Option<&str>) -> Option
         production_companies: tmdb_production_companies(&body),
         collection: tmdb_collection(&body),
         trailer: tmdb_trailer(&body),
-        seasons_count: if series { tmdb_seasons_count(&body) } else { None },
-        episodes_count: if series { tmdb_episodes_count(&body) } else { None },
+        seasons_count: if series {
+            tmdb_seasons_count(&body)
+        } else {
+            None
+        },
+        episodes_count: if series {
+            tmdb_episodes_count(&body)
+        } else {
+            None
+        },
         status: if series { tmdb_status(&body) } else { None },
         ..Default::default()
     };
-    if patch.is_empty() { None } else { Some(patch) }
+    if patch.is_empty() {
+        None
+    } else {
+        Some(patch)
+    }
 }
 
 async fn tmdb_json(path: &str) -> Option<serde_json::Value> {
@@ -2145,16 +2273,27 @@ async fn tmdb_json(path: &str) -> Option<serde_json::Value> {
         Ok(b) => b,
         Err(e) => {
             warn!(path = %path, error = %fluxplay_providers::redact_error(&e), "tmdb json");
-            return None;
+            None
         }
     }
 }
 
 async fn tmdb_find_id(tt: &str, series: bool) -> Option<i64> {
-    let path = format!("/find/{tt}?external_source=imdb_id&language={}", tmdb_lang());
+    let path = format!(
+        "/find/{tt}?external_source=imdb_id&language={}",
+        tmdb_lang()
+    );
     let body = tmdb_json(&path).await?;
-    let primary = if series { "tv_results" } else { "movie_results" };
-    let secondary = if series { "movie_results" } else { "tv_results" };
+    let primary = if series {
+        "tv_results"
+    } else {
+        "movie_results"
+    };
+    let secondary = if series {
+        "movie_results"
+    } else {
+        "tv_results"
+    };
     tmdb_first_id(&body, primary).or_else(|| tmdb_first_id(&body, secondary))
 }
 
@@ -2175,7 +2314,11 @@ async fn tmdb_search_id(q: &TitleQuery, series: bool) -> Option<i64> {
         format!("/search/movie?query={query}&language={lang}&include_adult=false")
     };
     if let Some(y) = year {
-        path.push_str(if series { "&first_air_date_year=" } else { "&year=" });
+        path.push_str(if series {
+            "&first_air_date_year="
+        } else {
+            "&year="
+        });
         path.push_str(y);
     }
     if let Some(id) = tmdb_search_pick(&path, q).await {
@@ -2206,8 +2349,15 @@ fn tmdb_pick_id(results: &[serde_json::Value], q: &TitleQuery) -> Option<i64> {
             hit.get("original_title").and_then(|v| v.as_str()),
             hit.get("original_name").and_then(|v| v.as_str()),
         ];
-        let exact = labels.iter().flatten().any(|label| titles_same(label, &q.title));
-        let loose = exact || labels.iter().flatten().any(|label| title_overlap(&q.title, label));
+        let exact = labels
+            .iter()
+            .flatten()
+            .any(|label| titles_same(label, &q.title));
+        let loose = exact
+            || labels
+                .iter()
+                .flatten()
+                .any(|label| title_overlap(&q.title, label));
         if !loose {
             continue;
         }
@@ -2222,7 +2372,11 @@ fn tmdb_pick_id(results: &[serde_json::Value], q: &TitleQuery) -> Option<i64> {
                 let (Ok(wd), Ok(hd)) = (w.parse::<i32>(), h.parse::<i32>()) else {
                     continue;
                 };
-                if (wd - hd).abs() <= 1 { 1 } else { continue; }
+                if (wd - hd).abs() <= 1 {
+                    1
+                } else {
+                    continue;
+                }
             }
             _ => 2,
         };
@@ -2271,14 +2425,26 @@ fn tmdb_people(body: &serde_json::Value) -> (Option<String>, Option<String>, Opt
 }
 
 fn tmdb_person_name(item: &serde_json::Value) -> Option<String> {
-    let original = item.get("original_name").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let original = item
+        .get("original_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let name = item
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     let pick = if original.chars().any(|c| c.is_ascii_alphabetic()) {
         original
     } else {
         name
     };
-    if pick.is_empty() { None } else { Some(pick.to_string()) }
+    if pick.is_empty() {
+        None
+    } else {
+        Some(pick.to_string())
+    }
 }
 
 fn tmdb_names(
@@ -2291,7 +2457,9 @@ fn tmdb_names(
         if !keep(item) {
             continue;
         }
-        let Some(name) = tmdb_person_name(item) else { continue };
+        let Some(name) = tmdb_person_name(item) else {
+            continue;
+        };
         if out.iter().any(|n: &String| n.eq_ignore_ascii_case(&name)) {
             continue;
         }
@@ -2321,7 +2489,11 @@ fn tmdb_best_release(dates: &[serde_json::Value]) -> Option<String> {
             if date.get("type").and_then(|v| v.as_i64()) != Some(ty) {
                 continue;
             }
-            if let Some(cert) = date.get("certification").and_then(|v| v.as_str()).and_then(usable_cert) {
+            if let Some(cert) = date
+                .get("certification")
+                .and_then(|v| v.as_str())
+                .and_then(usable_cert)
+            {
                 return Some(cert);
             }
         }
@@ -2333,7 +2505,11 @@ fn tmdb_tv_cert(body: &serde_json::Value) -> Option<String> {
     let mut pairs = Vec::new();
     for row in body.get("content_ratings")?.get("results")?.as_array()? {
         let iso = row.get("iso_3166_1")?.as_str()?.to_string();
-        let Some(cert) = row.get("rating").and_then(|v| v.as_str()).and_then(usable_cert) else {
+        let Some(cert) = row
+            .get("rating")
+            .and_then(|v| v.as_str())
+            .and_then(usable_cert)
+        else {
             continue;
         };
         pairs.push((iso, cert));
@@ -2344,7 +2520,10 @@ fn tmdb_tv_cert(body: &serde_json::Value) -> Option<String> {
 fn prefer_cert(pairs: &[(String, String)]) -> Option<String> {
     const ORDER: &[&str] = &["FR", "BE", "CH", "DE", "CA", "GB", "US"];
     for iso in ORDER {
-        if let Some((_, cert)) = pairs.iter().find(|(code, _)| code.eq_ignore_ascii_case(iso)) {
+        if let Some((_, cert)) = pairs
+            .iter()
+            .find(|(code, _)| code.eq_ignore_ascii_case(iso))
+        {
             return Some(cert.clone());
         }
     }
@@ -2363,7 +2542,8 @@ fn usable_cert(raw: &str) -> Option<String> {
 
 fn tmdb_poster(body: &serde_json::Value) -> Option<String> {
     let path = body.get("poster_path")?.as_str()?;
-    path.starts_with('/').then(|| format!("https://image.tmdb.org/t/p/w500{path}"))
+    path.starts_with('/')
+        .then(|| format!("https://image.tmdb.org/t/p/w500{path}"))
 }
 
 fn tmdb_year(body: &serde_json::Value) -> Option<String> {
@@ -2381,7 +2561,11 @@ fn tmdb_vote(body: &serde_json::Value) -> Option<String> {
 }
 
 fn tmdb_runtime(body: &serde_json::Value) -> Option<String> {
-    if let Some(n) = body.get("runtime").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
+    if let Some(n) = body
+        .get("runtime")
+        .and_then(|v| v.as_i64())
+        .filter(|n| *n > 0)
+    {
         return Some(format!("{n} min"));
     }
     let n = body
@@ -2399,7 +2583,11 @@ fn tmdb_joined(body: &serde_json::Value, key: &str, field: &str) -> Option<Strin
         .as_array()?
         .iter()
         .filter_map(|item| {
-            item.get(field)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+            item.get(field)?
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
         })
         .collect();
     (!names.is_empty()).then(|| names.join(", "))
@@ -2424,7 +2612,9 @@ fn tmdb_spoken(body: &serde_json::Value) -> Option<String> {
         .as_array()?
         .iter()
         .filter_map(|item| {
-            item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+            item.get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
                 .or_else(|| item.get("english_name").and_then(|v| v.as_str()))
                 .map(str::to_string)
         })
@@ -2435,7 +2625,11 @@ fn tmdb_spoken(body: &serde_json::Value) -> Option<String> {
 fn tmdb_imdb(body: &serde_json::Value) -> Option<String> {
     body.get("imdb_id")
         .and_then(|v| v.as_str())
-        .or_else(|| body.get("external_ids").and_then(|e| e.get("imdb_id")).and_then(|v| v.as_str()))
+        .or_else(|| {
+            body.get("external_ids")
+                .and_then(|e| e.get("imdb_id"))
+                .and_then(|v| v.as_str())
+        })
         .filter(|s| s.starts_with("tt"))
         .map(str::to_string)
 }
@@ -2443,7 +2637,8 @@ fn tmdb_imdb(body: &serde_json::Value) -> Option<String> {
 /// Backdrop (fanart) URL from TMDB (`w780` size).
 fn tmdb_backdrop(body: &serde_json::Value) -> Option<String> {
     let path = body.get("backdrop_path")?.as_str()?;
-    path.starts_with('/').then(|| format!("https://image.tmdb.org/t/p/w780{path}"))
+    path.starts_with('/')
+        .then(|| format!("https://image.tmdb.org/t/p/w780{path}"))
 }
 
 /// YouTube trailer key from TMDB `videos` append_to_response.
@@ -2615,35 +2810,38 @@ async fn itunes_lookup(q: &TitleQuery, series: bool) -> Option<MetaPatch> {
     };
     let results = body.results?;
     let want = q.title.to_ascii_lowercase();
-    let (best_score, best) = results.into_iter().map(|r| {
-        let name = r
-            .track_name
-            .as_deref()
-            .or(r.collection_name.as_deref())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let mut score = 0i32;
-        if name == want {
-            score += 100;
-        } else if name.contains(&want) || want.contains(&name) {
-            score += 40;
-        }
-        if let (Some(y), Some(ry)) = (q.year.as_deref(), r.release_date.as_deref()) {
-            if ry.starts_with(y) {
-                score += 30;
+    let (best_score, best) = results
+        .into_iter()
+        .map(|r| {
+            let name = r
+                .track_name
+                .as_deref()
+                .or(r.collection_name.as_deref())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let mut score = 0i32;
+            if name == want {
+                score += 100;
+            } else if name.contains(&want) || want.contains(&name) {
+                score += 40;
             }
-        }
-        (score, r)
-    })
-    .max_by_key(|(score, _)| *score)?;
+            if let (Some(y), Some(ry)) = (q.year.as_deref(), r.release_date.as_deref()) {
+                if ry.starts_with(y) {
+                    score += 30;
+                }
+            }
+            (score, r)
+        })
+        .max_by_key(|(score, _)| *score)?;
     // A year-only match is some other film: its art and synopsis would be wrong.
     if best_score < 40 {
         debug!(title = %q.title, best_score, "itunes: no title match");
         return None;
     }
-    let poster = best.artwork_url_100.as_ref().map(|u| {
-        u.replace("100x100bb", "600x600bb")
-    });
+    let poster = best
+        .artwork_url_100
+        .as_ref()
+        .map(|u| u.replace("100x100bb", "600x600bb"));
     let year = best
         .release_date
         .as_deref()
@@ -2677,7 +2875,9 @@ static PREF_LANG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 pub fn set_pref_lang(lang: Option<String>) {
     let cell = PREF_LANG.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = cell.lock() {
-        *g = lang.map(|l| l.trim().to_ascii_lowercase()).filter(|l| l.len() == 2);
+        *g = lang
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| l.len() == 2);
     } else {
         warn!("set_pref_lang mutex poisoned");
     }
@@ -2746,9 +2946,29 @@ fn wiki_candidates(lang: &str, title: &str, year: Option<&str>, series: bool) ->
 /// Wikidata short description names a film / series (any of the catalog languages).
 fn wiki_is_media(description: &str) -> bool {
     const WORDS: &[&str] = &[
-        "film", "movie", "películ", "pelicul", "filme", "série", "serie", "sitcom", "anime",
-        "animated", "animé", "documentar", "telenovela", "fernseh", "miniseries", "show",
-        "dizi", "фильм", "сериал", "فيلم", "مسلسل", "ταινία", "σειρά",
+        "film",
+        "movie",
+        "películ",
+        "pelicul",
+        "filme",
+        "série",
+        "serie",
+        "sitcom",
+        "anime",
+        "animated",
+        "animé",
+        "documentar",
+        "telenovela",
+        "fernseh",
+        "miniseries",
+        "show",
+        "dizi",
+        "фильм",
+        "сериал",
+        "فيلم",
+        "مسلسل",
+        "ταινία",
+        "σειρά",
     ];
     let d = description.to_lowercase();
     WORDS.iter().any(|w| d.contains(w))
@@ -2946,8 +3166,18 @@ pub fn clean_text(raw: &str) -> String {
 fn is_placeholder_value(s: &str) -> bool {
     matches!(
         s.trim().to_ascii_lowercase().as_str(),
-        "" | "n/a" | "na" | "null" | "none" | "-" | "0" | "unknown" | "not rated" | "no description"
-            | "no plot" | "pas de description" | "aucune description"
+        "" | "n/a"
+            | "na"
+            | "null"
+            | "none"
+            | "-"
+            | "0"
+            | "unknown"
+            | "not rated"
+            | "no description"
+            | "no plot"
+            | "pas de description"
+            | "aucune description"
     )
 }
 
@@ -2996,13 +3226,29 @@ pub fn fmt_runtime(r: Option<&str>) -> Option<String> {
             _ => return Some(r.to_string()),
         }
     } else if let Some(iso) = r.strip_prefix("PT") {
-        let h = iso.split('H').next().filter(|_| iso.contains('H')).and_then(|x| x.parse::<u32>().ok()).unwrap_or(0);
-        let m = iso.rsplit('H').next().unwrap_or(iso).trim_end_matches('M').parse::<u32>().unwrap_or(0);
+        let h = iso
+            .split('H')
+            .next()
+            .filter(|_| iso.contains('H'))
+            .and_then(|x| x.parse::<u32>().ok())
+            .unwrap_or(0);
+        let m = iso
+            .rsplit('H')
+            .next()
+            .unwrap_or(iso)
+            .trim_end_matches('M')
+            .parse::<u32>()
+            .unwrap_or(0);
         h.saturating_mul(60).saturating_add(m)
     } else {
         let digits: String = r.chars().take_while(|c| c.is_ascii_digit()).collect();
         match digits.parse::<u32>() {
-            Ok(n) if r[digits.len()..].trim().is_empty() || r.to_ascii_lowercase().contains("min") => n,
+            Ok(n)
+                if r[digits.len()..].trim().is_empty()
+                    || r.to_ascii_lowercase().contains("min") =>
+            {
+                n
+            }
             _ => return Some(r.to_string()),
         }
     };
@@ -3021,7 +3267,10 @@ pub fn fmt_airdate(raw: Option<&str>) -> Option<String> {
         return None;
     }
     let head = raw.split(['T', ' ']).next().unwrap_or(raw);
-    let parts: Vec<&str> = head.split(['-', '/', '.']).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = head
+        .split(['-', '/', '.'])
+        .filter(|p| !p.is_empty())
+        .collect();
     if parts.len() == 3 {
         let formatted = if parts[0].len() == 4 {
             parse_ymd(parts[0], parts[1], parts[2])
@@ -3113,7 +3362,12 @@ pub fn fmt_imdb_votes(v: Option<&str>) -> Option<String> {
     if is_placeholder_value(v) {
         return None;
     }
-    let n: u64 = v.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().ok()?;
+    let n: u64 = v
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()?;
     if n == 0 {
         return None;
     }
@@ -3161,6 +3415,7 @@ pub fn fmt_collection(c: Option<&str>) -> Option<String> {
 }
 
 /// Series status label ("Ended", "Returning Series", …).
+#[allow(dead_code)]
 pub fn fmt_status(s: Option<&str>) -> Option<String> {
     let s = s?.trim();
     if is_placeholder_value(s) {
@@ -3285,11 +3540,13 @@ pub async fn lookup_poster_facts(name: &str, series: bool) -> PosterFacts {
 }
 
 /// YouTube trailer URL from a TMDB key. Returns the full https://www.youtube.com/watch?v=… URL.
+#[allow(dead_code)]
 pub fn trailer_url(key: &str) -> String {
     format!("https://www.youtube.com/watch?v={key}")
 }
 
 /// Public: fetch a TMDB trailer key for a title, returns the full YouTube URL.
+#[allow(dead_code)]
 pub async fn lookup_trailer(name: &str, series: bool) -> Option<String> {
     if !tmdb_configured() {
         return None;
@@ -3412,10 +3669,7 @@ fn fold_genre_key(s: &str) -> String {
 /// iTunes `Unrated` / `NR` is not an age.
 fn advisory_code(raw: &str) -> Option<String> {
     let lower = raw.trim().to_lowercase();
-    if lower.is_empty()
-        || lower == "nr"
-        || lower.contains("unrated")
-        || lower.contains("not rated")
+    if lower.is_empty() || lower == "nr" || lower.contains("unrated") || lower.contains("not rated")
     {
         return None;
     }
@@ -3664,20 +3918,35 @@ mod tests {
         assert_eq!(fmt_runtime(Some("00:00:00")), None);
         assert_eq!(fmt_runtime(Some("N/A")), None);
 
-        assert_eq!(fmt_airdate(Some("2020-01-02")).as_deref(), Some("2 janv. 2020"));
-        assert_eq!(fmt_airdate(Some("02/03/2021")).as_deref(), Some("2 mars 2021"));
+        assert_eq!(
+            fmt_airdate(Some("2020-01-02")).as_deref(),
+            Some("2 janv. 2020")
+        );
+        assert_eq!(
+            fmt_airdate(Some("02/03/2021")).as_deref(),
+            Some("2 mars 2021")
+        );
         assert_eq!(fmt_airdate(Some("N/A")), None);
         assert_eq!(fmt_year(Some("2025-03-01")).as_deref(), Some("2025"));
         assert_eq!(fmt_year(Some("2016–2025")).as_deref(), Some("2016–2025"));
         assert_eq!(fmt_year(Some("")), None);
 
-        assert_eq!(fmt_genre(Some("Crime / Drama")).as_deref(), Some("Crime, Drama"));
-        assert_eq!(fmt_genre(Some("Drama,Drama, Comedy")).as_deref(), Some("Drama, Comedy"));
+        assert_eq!(
+            fmt_genre(Some("Crime / Drama")).as_deref(),
+            Some("Crime, Drama")
+        );
+        assert_eq!(
+            fmt_genre(Some("Drama,Drama, Comedy")).as_deref(),
+            Some("Drama, Comedy")
+        );
         assert_eq!(fmt_people(Some("A, B ,, N/A, a")).as_deref(), Some("A, B"));
         assert_eq!(fmt_rated(Some("N/A")), None);
         assert_eq!(age_rating(Some("PG-13")).unwrap().label, "13+");
         assert_eq!(age_rating(Some("TV-MA")).unwrap().label, "18+");
-        assert_eq!(age_rating(Some("Tous publics")).unwrap().label, "Tous publics");
+        assert_eq!(
+            age_rating(Some("Tous publics")).unwrap().label,
+            "Tous publics"
+        );
         assert_eq!(age_rating(Some("-12")).unwrap().label, "12+");
         assert_eq!(age_rating(Some("Not Rated")), None);
         assert_eq!(
@@ -3723,7 +3992,10 @@ mod tests {
         });
         assert!(short.plot.as_deref().unwrap().starts_with('B'));
 
-        assert!(keeps_plot(Some(&"Portail ".repeat(20)), Some(&"OMDb ".repeat(60))));
+        assert!(keeps_plot(
+            Some(&"Portail ".repeat(20)),
+            Some(&"OMDb ".repeat(60))
+        ));
         assert!(!keeps_plot(Some("Court."), Some(&"OMDb ".repeat(60))));
         assert!(!keeps_plot(None, Some("x")));
     }
@@ -3735,5 +4007,4 @@ mod tests {
         assert!(wiki_is_media("série télévisée américaine"));
         assert!(!wiki_is_media("music genre"));
     }
-
 }

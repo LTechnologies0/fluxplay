@@ -3,39 +3,40 @@ use chrono::Local;
 use fluxplay_core::models::AndroidPresentPref;
 use fluxplay_core::models::{
     AccentPreset, AppSettings, AspectPref, CategorySelection, Channel, ContentKind,
-    DeinterlacePref, FavoriteId, FpsCapPref, MediaSource, NetworkSettings, PlaylistBundle,
-    PlayerBackendPref, SeriesCreditPatch, SeriesCreditsRow, SeriesItem, SourceKind, ThemeMode,
+    DeinterlacePref, FavoriteId, FpsCapPref, MediaSource, NetworkSettings, PlayerBackendPref,
+    PlaylistBundle, SeriesCreditPatch, SeriesCreditsRow, SeriesItem, SourceKind, ThemeMode,
     UpscalePref, VideoQualityPref, VodItem,
 };
-use std::sync::Arc;
 use fluxplay_player::{
     detect_backends, target_profile, BackendId, PlayOptions, PlaybackState, StreamSession,
     VideoRect,
 };
-use iced::widget::{
-    column, container, mouse_area, row, stack, text, text_input, Column, Row, Space,
-};
-use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::image::{
     self as iced_image, Allocation as ImageAllocation, FilterMethod, Handle as ImageHandle,
 };
+use iced::widget::scrollable::AbsoluteOffset;
+use iced::widget::{
+    column, container, mouse_area, row, stack, text, text_input, Column, Row, Space,
+};
 use iced::window;
 use iced::{
-    Alignment, Background, Border, Color, Element, Fill, Length, Padding, Point, Size, Subscription,
-    Task, Theme,
+    Alignment, Background, Border, Color, Element, Fill, Length, Padding, Point, Size,
+    Subscription, Task, Theme,
 };
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::browser::{BrowseIndex, CAT_PAGE, LIST_PAGE, LIVE_PAGE};
+use crate::display_caps::{DisplayCaps, DisplayProbe};
 use crate::player_ui::PlayerPanel;
 use crate::theme::{
-    type_style, LayoutMetrics, TypeRole, UiTheme, MOTION_COAST_FRICTION, RADIUS_LARGE, RADIUS_LARGE_INCREASED, RADIUS_MD, SPACE_SM,
+    type_style, LayoutMetrics, TypeRole, UiTheme, MOTION_COAST_FRICTION, RADIUS_LARGE,
+    RADIUS_LARGE_INCREASED, RADIUS_MD, SPACE_SM,
 };
 use crate::{browser, demo, display_caps, player_ui, storage};
-use crate::display_caps::{DisplayCaps, DisplayProbe};
 use iced::event::{self, Event};
-use iced::keyboard::{self, Key, Modifiers};
 use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key, Modifiers};
 #[cfg(target_os = "android")]
 use std::sync::Mutex;
 
@@ -226,13 +227,17 @@ impl SettingsSection {
         match self {
             Self::Appearance => "theme couleur accent sombre nuit jour",
             Self::Sources => "source playlist xtream m3u portail stalker xmltv profil",
-            Self::Meta => "api tmdb omdb imdb cle jeton changer effacer assistant synopsis acteurs age",
+            Self::Meta => {
+                "api tmdb omdb imdb cle jeton changer effacer assistant synopsis acteurs age"
+            }
             Self::Language => "langue traduction synopsis genre filtre",
             Self::Network => "dns wireguard vpn doh tunnel proxy",
             Self::Playback => "backend cache reprise volume hw latence lecteur",
             Self::Remote => "telecommande qr telephone tablette associer hors reseau",
             Self::Picture => "gpu hdr fps qualite upscale nuit format",
-            Self::Library => "telechargement dossier precharge episode serie age enfant adulte masquer",
+            Self::Library => {
+                "telechargement dossier precharge episode serie age enfant adulte masquer"
+            }
             Self::Backends => "decodeur mpv ffmpeg backend",
         }
     }
@@ -708,11 +713,17 @@ pub(crate) enum Message {
     CancelSeasonDownloads(Option<u32>),
     /// Open or close the season list on the series page.
     ToggleSeasonMenu,
-    EpisodeHover { key: String, on: bool },
+    EpisodeHover {
+        key: String,
+        on: bool,
+    },
     /// Show one season's episodes.
     SelectSeason(u32),
     /// Headshot for one cast or crew name (`None` when IMDb has no photo).
-    CastPhoto { name: String, url: Option<String> },
+    CastPhoto {
+        name: String,
+        url: Option<String>,
+    },
     /// Open the folder holding a finished download.
     RevealDownload(std::path::PathBuf),
     FormDownloadDir(String),
@@ -754,7 +765,10 @@ pub(crate) enum Message {
     /// The player window moved, possibly onto another monitor.
     PlayerScreenChanged(window::Id),
     /// Border drag finished: snap the picture to the new window size.
-    PlayerResizeSettled { id: window::Id, gen: u64 },
+    PlayerResizeSettled {
+        id: window::Id,
+        gen: u64,
+    },
     /// Remember whether the player should skip those on its own.
     ToggleSkipCredits,
     /// Hide ratings at or below this age. `None` shows them.
@@ -884,7 +898,10 @@ pub(crate) enum Message {
     PasteInto(PasteTarget),
     ClipboardText(PasteTarget, Option<String>),
     AddSource,
-    AddPublicDemo { name: String, endpoint: String },
+    AddPublicDemo {
+        name: String,
+        endpoint: String,
+    },
     RemoveSource(Uuid),
     ReloadSource(Uuid),
     /// Export profile → `.fluxplay` archive (credentials + DB + images).
@@ -1135,17 +1152,11 @@ impl FluxPlay {
 
         #[cfg(target_os = "android")]
         {
-            fluxplay_providers::api_cache::set_cache_root(
-                storage::data_dir().join("xtream-api"),
-            );
+            fluxplay_providers::api_cache::set_cache_root(storage::data_dir().join("xtream-api"));
         }
 
         let source_ids: Vec<Uuid> = sources.iter().map(|s| s.id).collect();
-        let enabled_ids: Vec<Uuid> = sources
-            .iter()
-            .filter(|s| s.enabled)
-            .map(|s| s.id)
-            .collect();
+        let enabled_ids: Vec<Uuid> = sources.iter().filter(|s| s.enabled).map(|s| s.id).collect();
         // Desktop: open DB on boot (OK). Android: defer open+counts off UI (ANR).
         #[cfg(not(target_os = "android"))]
         let catalog_db = crate::catalog_db::CatalogDb::open(&source_ids);
@@ -1470,10 +1481,7 @@ impl FluxPlay {
                     .await
                     .unwrap_or(((0, 0, 0), false))
                 },
-                |(counts, sync_fresh)| Message::CatalogBootReady {
-                    counts,
-                    sync_fresh,
-                },
+                |(counts, sync_fresh)| Message::CatalogBootReady { counts, sync_fresh },
             ));
         }
         let starting_wg = app.settings.network.wireguard_enabled
@@ -1552,8 +1560,11 @@ impl FluxPlay {
         boot.extend(ids.into_iter().map(|id| app.rank_servers_task(id)));
         // A preload from a previous run is stale (and possibly partial).
         boot.push(
-            Task::perform(async { tokio::fs::remove_dir_all(prefetch_dir()).await.ok() }, |_| ())
-                .discard(),
+            Task::perform(
+                async { tokio::fs::remove_dir_all(prefetch_dir()).await.ok() },
+                |_| (),
+            )
+            .discard(),
         );
         let task = Task::batch(boot);
         tracing::info!(
@@ -1697,8 +1708,10 @@ impl FluxPlay {
 
     fn refresh_display_caps(&mut self, force_probe: bool) {
         let now = std::time::Instant::now();
-        let stale_periodic = now.duration_since(self.display_probe_at) >= display_caps::probe_stale_after();
-        let stale_forced = force_probe && now.duration_since(self.force_probe_at) >= PROBE_STALE_AFTER_FORCED;
+        let stale_periodic =
+            now.duration_since(self.display_probe_at) >= display_caps::probe_stale_after();
+        let stale_forced =
+            force_probe && now.duration_since(self.force_probe_at) >= PROBE_STALE_AFTER_FORCED;
         if stale_periodic || stale_forced {
             self.display_probe = display_caps::boot_probe();
             self.display_probe_at = now;
@@ -1908,9 +1921,7 @@ impl FluxPlay {
                 && !surface_video
                 && matches!(
                     self.session.state,
-                    PlaybackState::Playing
-                        | PlaybackState::Buffering
-                        | PlaybackState::Paused
+                    PlaybackState::Playing | PlaybackState::Buffering | PlaybackState::Paused
                 );
             let playing_like = matches!(
                 self.session.state,
@@ -1977,13 +1988,12 @@ impl FluxPlay {
                     && !surface_video
                     && matches!(
                         self.session.state,
-                        PlaybackState::Playing
-                            | PlaybackState::Buffering
-                            | PlaybackState::Paused
+                        PlaybackState::Playing | PlaybackState::Buffering | PlaybackState::Paused
                     )
             };
-            let animating =
-                self.player_chrome_visible || self.chrome_alpha > 0.05 || self.player_panel != PlayerPanel::None;
+            let animating = self.player_chrome_visible
+                || self.chrome_alpha > 0.05
+                || self.player_panel != PlayerPanel::None;
             if player_open && (animating || soft_video) {
                 let ms = if soft_video && !animating {
                     // Caps / prefetch only — don't spin at full GUI Hz on a black overlay.
@@ -2025,7 +2035,8 @@ impl FluxPlay {
             }
         };
         #[cfg(target_os = "android")]
-        let saf = iced::time::every(std::time::Duration::from_millis(250)).map(|_| Message::SafPoll);
+        let saf =
+            iced::time::every(std::time::Duration::from_millis(250)).map(|_| Message::SafPoll);
         #[cfg(not(target_os = "android"))]
         let saf = Subscription::<Message>::none();
         if let Ok(mut slot) = PLAYER_PTR_WIN.lock() {
@@ -2044,11 +2055,23 @@ impl FluxPlay {
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::NoticeTick)
         };
         let wake = iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::WakeProbe);
-        let party = iced::time::every(std::time::Duration::from_secs(1))
-            .map(|_| Message::PartyPoll);
+        let party =
+            iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::PartyPoll);
         Subscription::batch([
-            closes, close_req, opens, moves, tick, chrome_tick, coast_tick, keys, pointer, saf,
-            catalog_sync, wake, party, notices,
+            closes,
+            close_req,
+            opens,
+            moves,
+            tick,
+            chrome_tick,
+            coast_tick,
+            keys,
+            pointer,
+            saf,
+            catalog_sync,
+            wake,
+            party,
+            notices,
         ])
     }
 
@@ -2136,11 +2159,7 @@ impl FluxPlay {
                 let dh = (prev.h as i32 - h as i32).unsigned_abs();
                 dw > 64 || dh > 64
             });
-            if std::time::Instant::now() < until
-                && !orient_flip
-                && !large_delta
-                && !self.pip_mode
-            {
+            if std::time::Instant::now() < until && !orient_flip && !large_delta && !self.pip_mode {
                 return;
             }
             if std::time::Instant::now() >= until {
@@ -2253,11 +2272,11 @@ impl FluxPlay {
         #[cfg(not(target_os = "android"))]
         let (max_w, max_h) = {
             let uhd = std::env::var_os("FLUXPLAY_SOFT_UHD").is_some();
-            let (qw, qh) = self
-                .settings
-                .video_quality
-                .max_wh()
-                .unwrap_or(if uhd { (3840, 2160) } else { (1920, 1080) });
+            let (qw, qh) = self.settings.video_quality.max_wh().unwrap_or(if uhd {
+                (3840, 2160)
+            } else {
+                (1920, 1080)
+            });
             let mw = self.display_probe.monitor_w;
             let mh = self.display_probe.monitor_h;
             if mw >= 320 && mh >= 240 {
@@ -2354,19 +2373,25 @@ impl FluxPlay {
         // present_hz describes the *screen* to mpv (`display-fps-override`),
         // so it stays at the (env-adjusted) monitor refresh — the explicit
         // vidéo cap limits our poll tick (`video_tick_hz`), not the display.
-        let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
+        let hz = self
+            .display_caps
+            .probe
+            .monitor_hz
+            .max(self.display_caps.video_hz);
         self.session.set_present_hz(hz);
         let (w, h, rgba) = self.session.pull_video_frame(rw, rh)?;
         // Keep sticky pull size; only commit WH to layout/caps after GPU Ok.
         let gen = self.video_upload_gen;
         self.video_upload_busy = true;
         let handle = ImageHandle::from_rgba(w, h, rgba);
-        Some(iced_image::allocate(handle).map(move |result| Message::VideoFrameAllocated {
-            gen,
-            w,
-            h,
-            result,
-        }))
+        Some(
+            iced_image::allocate(handle).map(move |result| Message::VideoFrameAllocated {
+                gen,
+                w,
+                h,
+                result,
+            }),
+        )
     }
 
     /// GPU stage path: hand the newest decoded frame to the shader stage and
@@ -2386,7 +2411,11 @@ impl FluxPlay {
             return;
         }
         let (rw, rh) = self.soft_present_wh();
-        let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
+        let hz = self
+            .display_caps
+            .probe
+            .monitor_hz
+            .max(self.display_caps.video_hz);
         self.session.set_present_hz(hz);
         crate::video_stage::set_aspect(self.session.aspect.ratio());
         let Some(frame) = self.session.pull_frame(rw, rh) else {
@@ -2467,9 +2496,11 @@ impl FluxPlay {
     /// Film or series in the player: the catalog window can leave the desktop.
     fn library_playback(&self) -> bool {
         self.player_id.is_some()
-            && self.session.channel.as_ref().is_some_and(|c| {
-                matches!(c.kind, ContentKind::Vod | ContentKind::Series)
-            })
+            && self
+                .session
+                .channel
+                .as_ref()
+                .is_some_and(|c| matches!(c.kind, ContentKind::Vod | ContentKind::Series))
             && matches!(
                 self.session.state,
                 PlaybackState::Opening
@@ -2563,10 +2594,7 @@ impl FluxPlay {
 
     /// Nothing to paint while the browser is parked. Keeps player ticks off the mosaic.
     fn view_parked_browser(&self) -> Element<'_, Message> {
-        container(Space::new())
-            .width(Fill)
-            .height(Fill)
-            .into()
+        container(Space::new()).width(Fill).height(Fill).into()
     }
 
     fn close_player_window(&mut self) -> Task<Message> {
@@ -2608,10 +2636,11 @@ impl FluxPlay {
     /// Si `only` est `Some`, ne recharge que ces sources (filtrées sur `auto_refresh`),
     /// sinon recharge toutes les sources activées avec `auto_refresh`.
     fn reload_sources_task(&self, only: Option<&[Uuid]>) -> Task<Message> {
-        let sources: Vec<MediaSource> = self.sources
+        let sources: Vec<MediaSource> = self
+            .sources
             .iter()
             .filter(|s| s.enabled && s.auto_refresh)
-            .filter(|s| only.map_or(true, |ids| ids.contains(&s.id)))
+            .filter(|s| only.map(|ids| ids.contains(&s.id)).unwrap_or(true))
             .cloned()
             .collect();
         if sources.is_empty() {
@@ -2631,9 +2660,7 @@ impl FluxPlay {
                 }
                 results
             },
-            |results| {
-                Message::SourcesBatchLoaded(results)
-            },
+            Message::SourcesBatchLoaded,
         )
     }
 
@@ -2643,7 +2670,8 @@ impl FluxPlay {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let _prof = fluxplay_core::InteractionGuard::begin("update", profile_message_label(&message));
+        let _prof =
+            fluxplay_core::InteractionGuard::begin("update", profile_message_label(&message));
         if let Some(action) = ui_action_label(&message) {
             tracing::info!(target: "fluxplay::ui", %action, "ui.interaction");
         }
@@ -2825,9 +2853,11 @@ impl FluxPlay {
                 if self.player_id == Some(id) {
                     // Skip resize storms while fullscreen mode is settling —
                     // but never drop portrait↔landscape (Fill would stretch).
-                    let flip = self.session.native.video_rect().is_some_and(|prev| {
-                        (prev.w >= prev.h) != (size.width >= size.height)
-                    });
+                    let flip = self
+                        .session
+                        .native
+                        .video_rect()
+                        .is_some_and(|prev| (prev.w >= prev.h) != (size.width >= size.height));
                     if self
                         .player_layout_freeze_until
                         .is_some_and(|t| std::time::Instant::now() < t)
@@ -2860,8 +2890,8 @@ impl FluxPlay {
                 self.refresh_display_caps(false);
             }
             Message::WindowClosed(id) => {
-                let player_gone = self.player_id == Some(id)
-                    || (self.browse_parked && self.main_id != Some(id));
+                let player_gone =
+                    self.player_id == Some(id) || (self.browse_parked && self.main_id != Some(id));
                 if player_gone {
                     self.store_watch_progress(true);
                     if self.player_id == Some(id) {
@@ -3038,7 +3068,8 @@ impl FluxPlay {
                 self.party.want_broadcast = false;
                 match self.open_with_failover(ch) {
                     Ok(()) => {
-                        self.party.status = "Diffusion lancée. Les invités collent le lien ou le code.".into();
+                        self.party.status =
+                            "Diffusion lancée. Les invités collent le lien ou le code.".into();
                     }
                     Err(e) => {
                         self.party.broadcasting = false;
@@ -3078,7 +3109,8 @@ impl FluxPlay {
             Message::PartyJoinDraft(s) => self.party.join_draft = s,
             Message::PartyPair(text) => {
                 let Some(link) = crate::party::parse_link(&text) else {
-                    self.party.status = "Lien illisible. Collez le texte fp1|… affiché sous le QR.".into();
+                    self.party.status =
+                        "Lien illisible. Collez le texte fp1|… affiché sous le QR.".into();
                     return Task::none();
                 };
                 self.party.paired = Some(link.clone());
@@ -3087,11 +3119,14 @@ impl FluxPlay {
                     self.party.join_draft = link.room.clone();
                 }
                 if link.room.is_empty() {
-                    self.party.status = "Télécommande associée. Lecture, pause, volume et épisode.".into();
+                    self.party.status =
+                        "Télécommande associée. Lecture, pause, volume et épisode.".into();
                     return Task::none();
                 }
                 self.party.status = format!("Lien reçu, entrée dans la salle {}…", link.room);
-                return party_http(link, |l| format!("/v1/cinema/join?k={}&c={}", l.token, l.room));
+                return party_http(link, |l| {
+                    format!("/v1/cinema/join?k={}&c={}", l.token, l.room)
+                });
             }
             Message::PartyRemote(op) => {
                 if let Some(link) = self.party.paired.clone() {
@@ -3150,53 +3185,53 @@ impl FluxPlay {
                     self.settings.episode_alerts.remove(i);
                     self.status = "Alerte épisodes retirée".into();
                 } else {
-                    self.settings.episode_alerts.push(
-                        fluxplay_core::models::EpisodeAlert {
+                    self.settings
+                        .episode_alerts
+                        .push(fluxplay_core::models::EpisodeAlert {
                             series_id: detail.id,
                             name: detail.name,
                             episodes: count,
-                        },
-                    );
+                        });
                     self.status = "Tu seras prévenu quand un épisode sort.".into();
                 }
                 self.persist();
             }
-            Message::PartyHttp(result) => {
-                match result {
-                    Ok((body, via)) => {
-                        if body.starts_with("ok") && body.contains("play=") {
-                            if let Some(link) = self.party.paired.clone() {
-                                if let Some(play) = crate::party::materialize_play(&body, &via, &link) {
-                                    self.party.guest_play = Some(play.clone());
-                                    self.party.owner = false;
-                                    self.party.broadcasting = false;
-                                    let people = body
-                                        .lines()
-                                        .find_map(|l| l.strip_prefix("people="))
-                                        .and_then(|s| s.parse().ok())
-                                        .unwrap_or(0);
-                                    self.party.people = people;
-                                    if let Some(code) = body.lines().find_map(|l| l.strip_prefix("code=")) {
-                                        self.party.room_code = code.to_string();
-                                    }
-                                    let play = with_height(&play, self.party.quality);
-                                    let play = crate::party::playable(&play);
-                                    self.party.status = format!(
+            Message::PartyHttp(result) => match result {
+                Ok((body, via)) => {
+                    if body.starts_with("ok") && body.contains("play=") {
+                        if let Some(link) = self.party.paired.clone() {
+                            if let Some(play) = crate::party::materialize_play(&body, &via, &link) {
+                                self.party.guest_play = Some(play.clone());
+                                self.party.owner = false;
+                                self.party.broadcasting = false;
+                                let people = body
+                                    .lines()
+                                    .find_map(|l| l.strip_prefix("people="))
+                                    .and_then(|s| s.parse().ok())
+                                    .unwrap_or(0);
+                                self.party.people = people;
+                                if let Some(code) =
+                                    body.lines().find_map(|l| l.strip_prefix("code="))
+                                {
+                                    self.party.room_code = code.to_string();
+                                }
+                                let play = with_height(&play, self.party.quality);
+                                let play = crate::party::playable(&play);
+                                self.party.status = format!(
                                         "Dans la salle {} · {people} personne(s). Qualité réglable en bas.",
                                         self.party.room_code
                                     );
-                                    return self.play_cinema_guest(&play);
-                                }
+                                return self.play_cinema_guest(&play);
                             }
-                        } else if body.starts_with("ok") {
-                            self.party.status = "Commande envoyée.".into();
-                        } else {
-                            self.party.status = body.chars().take(160).collect();
                         }
+                    } else if body.starts_with("ok") {
+                        self.party.status = "Commande envoyée.".into();
+                    } else {
+                        self.party.status = body.chars().take(160).collect();
                     }
-                    Err(e) => self.party.status = e,
                 }
-            }
+                Err(e) => self.party.status = e,
+            },
             Message::Tab(tab) => {
                 tracing::debug!(?tab, "tab");
                 let tab = if tab == Tab::Sources {
@@ -3388,8 +3423,7 @@ impl FluxPlay {
                 // redraw — update the mosaic overlay immediately so it never blanks.
                 let content_h = self.browse_virtual_content_h();
                 let max_scroll = (content_h - self.browse_view_h).max(1.0);
-                self.browse_scroll_y =
-                    (self.browse_scroll_y + dy).clamp(0.0, max_scroll);
+                self.browse_scroll_y = (self.browse_scroll_y + dy).clamp(0.0, max_scroll);
                 self.browse_slice =
                     self.content_virtual_slice(self.browse_scroll_y, self.browse_view_h);
                 // The wheel is handled here, not by the scrollable. Load the rows
@@ -3445,10 +3479,9 @@ impl FluxPlay {
                     self.browse_scroll_vy = self.browse_scroll_vy * 0.5 + (dy / 0.016) * 0.5;
                     let content_h = self.browse_virtual_content_h();
                     let max_scroll = (content_h - self.browse_view_h).max(1.0);
-                    self.browse_scroll_y =
-                        (self.browse_scroll_y + dy).clamp(0.0, max_scroll);
-                    self.browse_slice = self
-                        .content_virtual_slice(self.browse_scroll_y, self.browse_view_h);
+                    self.browse_scroll_y = (self.browse_scroll_y + dy).clamp(0.0, max_scroll);
+                    self.browse_slice =
+                        self.content_virtual_slice(self.browse_scroll_y, self.browse_view_h);
                     return iced::widget::operation::scroll_by(
                         iced::widget::Id::from(self.browse_scroll_widget_id()),
                         AbsoluteOffset { x: 0.0, y: dy },
@@ -3675,7 +3708,10 @@ impl FluxPlay {
                 self.season_menu_open = false;
                 self.episode_hover = None;
                 self.browse_scroll_y = 0.0;
-                return Task::batch([self.snap_browse_scroll_task(), self.prefetch_episode_stills()]);
+                return Task::batch([
+                    self.snap_browse_scroll_task(),
+                    self.prefetch_episode_stills(),
+                ]);
             }
             Message::EpisodeHover { key, on } => {
                 if on {
@@ -3767,7 +3803,7 @@ impl FluxPlay {
                 match event {
                     crate::video_cache::CacheEvent::Ready { url, file_url } => {
                         tracing::info!(%url, file_url, "video cache ready");
-                        self.status = format!("Cache disque prêt — prêt à lire");
+                        self.status = "Cache disque prêt — prêt à lire".to_string();
                         // Stocke l'URL de fichier en cache.
                         self.cached_file_urls.insert(url.clone(), file_url.clone());
                         // Reprend une lecture en attente si le cache correspond.
@@ -3948,7 +3984,8 @@ impl FluxPlay {
                         self.pause_cause = PauseCause::None;
                     }
                     self.open_with_failover(ch.clone())
-                }; match res {
+                };
+                match res {
                     Ok(()) => {
                         self.arm_resume(&ch.stream_url, ch.kind);
                         self.apply_saved_video_defaults_for_current_play();
@@ -3993,8 +4030,7 @@ impl FluxPlay {
                                         self.session.channel = Some(ch.clone());
                                         self.session.backend = Some(BackendId::External);
                                         self.session.state = PlaybackState::Playing;
-                                        self.status =
-                                            format!("Lecteur système · {}", ch.name);
+                                        self.status = format!("Lecteur système · {}", ch.name);
                                     }
                                     Err(ie) => {
                                         self.status = format!("{e} / Intent: {ie}");
@@ -4057,12 +4093,10 @@ impl FluxPlay {
                 self.prefetch_armed_for = None;
                 let stream_url = url.clone();
                 // A downloaded copy plays from disk: no stream, no panel slot.
-                let local = self
-                    .downloaded_file(&url, &name, kind)
-                    .and_then(|file| {
-                        let play = crate::downloads::local_play_url(&file)?;
-                        Some(play)
-                    });
+                let local = self.downloaded_file(&url, &name, kind).and_then(|file| {
+                    let play = crate::downloads::local_play_url(&file)?;
+                    Some(play)
+                });
                 let url = match local {
                     Some(play) => {
                         if let Some(root) = self.downloads_dir().to_str() {
@@ -4136,7 +4170,8 @@ impl FluxPlay {
                         self.pause_cause = PauseCause::None;
                     }
                     self.open_with_failover(ch)
-                }; match res {
+                };
+                match res {
                     Ok(()) => {
                         self.arm_resume(&stream_url, kind);
                         self.apply_saved_video_defaults_for_current_play();
@@ -4184,9 +4219,8 @@ impl FluxPlay {
                         #[cfg(not(target_os = "android"))]
                         {
                             let _ = stream_url;
-                            self.status = format!(
-                                "{e} — 1 connexion max: Stop puis réessayez, ou Externe"
-                            );
+                            self.status =
+                                format!("{e} — 1 connexion max: Stop puis réessayez, ou Externe");
                             return take_queue_task(
                                 vec![self.open_or_focus_player()],
                                 &mut queue_task,
@@ -4364,7 +4398,11 @@ impl FluxPlay {
                 // Nettoie le cache disque de la source en cours de lecture
                 // (sauf si l'utilisateur a explicitement téléchargé).
                 // Asynchrone : ne bloque pas le thread UI sur l'I/O disque.
-                let cache_url = self.session.channel.as_ref().map(|ch| ch.stream_url.clone());
+                let cache_url = self
+                    .session
+                    .channel
+                    .as_ref()
+                    .map(|ch| ch.stream_url.clone());
                 self.session.stop();
                 self.invalidate_soft_stage(true);
                 #[cfg(target_os = "android")]
@@ -4471,36 +4509,36 @@ impl FluxPlay {
                 }
                 #[cfg(not(target_os = "android"))]
                 {
-                // Never fullscreen the browse window — only the player surface.
-                let Some(id) = self.player_id else {
-                    self.status = "Ouvrez d’abord le lecteur".into();
-                    return Task::none();
-                };
-                self.player_chrome_visible = true;
-                self.player_pointer_at = Some(std::time::Instant::now());
-                // Freeze soft-stage while the compositor animates mode change (anti-flicker).
-                self.player_layout_freeze_until =
-                    Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
-                if self.player_fullscreen {
-                    self.player_fullscreen = false;
+                    // Never fullscreen the browse window — only the player surface.
+                    let Some(id) = self.player_id else {
+                        self.status = "Ouvrez d’abord le lecteur".into();
+                        return Task::none();
+                    };
+                    self.player_chrome_visible = true;
+                    self.player_pointer_at = Some(std::time::Instant::now());
+                    // Freeze soft-stage while the compositor animates mode change (anti-flicker).
+                    self.player_layout_freeze_until =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
+                    if self.player_fullscreen {
+                        self.player_fullscreen = false;
+                        self.player_fs_gen = self.player_fs_gen.wrapping_add(1);
+                        self.status = "Fenêtre".into();
+                        return Task::batch([
+                            window::set_mode(id, window::Mode::Windowed),
+                            Task::perform(
+                                async {
+                                    tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+                                },
+                                move |_| Message::PlayerLayoutDirty(id),
+                            ),
+                        ]);
+                    }
+                    self.player_fullscreen = true;
                     self.player_fs_gen = self.player_fs_gen.wrapping_add(1);
-                    self.status = "Fenêtre".into();
-                    return Task::batch([
-                        window::set_mode(id, window::Mode::Windowed),
-                        Task::perform(
-                            async {
-                                tokio::time::sleep(std::time::Duration::from_millis(650)).await;
-                            },
-                            move |_| Message::PlayerLayoutDirty(id),
-                        ),
-                    ]);
-                }
-                self.player_fullscreen = true;
-                self.player_fs_gen = self.player_fs_gen.wrapping_add(1);
-                self.status = "Plein écran".into();
-                // A maximized window on another monitor ignores the size change and
-                // only drops its frame. Restore first, then go borderless.
-                return self.commit_player_fullscreen(id, self.player_fs_gen);
+                    self.status = "Plein écran".into();
+                    // A maximized window on another monitor ignores the size change and
+                    // only drops its frame. Restore first, then go borderless.
+                    return self.commit_player_fullscreen(id, self.player_fs_gen);
                 }
             }
             Message::WakeProbe => {
@@ -4705,9 +4743,7 @@ impl FluxPlay {
                         | PlaybackState::Buffering
                         | PlaybackState::Paused
                 );
-                if playing
-                    || !fluxplay_providers::api_cache::portal_quiet_remaining().is_zero()
-                {
+                if playing || !fluxplay_providers::api_cache::portal_quiet_remaining().is_zero() {
                     return Task::none();
                 }
                 let fresh = !self.catalog_sync_stale(crate::catalog_db::SYNC_FRESH_SECS);
@@ -4740,26 +4776,21 @@ impl FluxPlay {
                     if self.session.native.android_surface_present() {
                         allow_soft_present = false;
                         // Healthy Surface: poll gen/size every ~1s; urgent if recovering.
-                        self.android_maintain_tick =
-                            self.android_maintain_tick.wrapping_add(1);
+                        self.android_maintain_tick = self.android_maintain_tick.wrapping_add(1);
                         let urgent = self.android_surface_misses > 0;
                         if urgent || self.android_maintain_tick % 5 == 0 {
                             self.maintain_android_surface_session(false);
                         }
                     } else if self.android_want_surface_upgrade
                         && !self.android_force_soft
-                        && !matches!(
-                            self.settings.android_present,
-                            AndroidPresentPref::Soft
-                        )
+                        && !matches!(self.settings.android_present, AndroidPresentPref::Soft)
                         && matches!(
                             self.session.state,
                             PlaybackState::Playing | PlaybackState::Buffering
                         )
                     {
                         // Soft emergency: keep Surface warming under iced, promote when ready.
-                        self.android_maintain_tick =
-                            self.android_maintain_tick.wrapping_add(1);
+                        self.android_maintain_tick = self.android_maintain_tick.wrapping_add(1);
                         if self.android_maintain_tick % 5 == 0 {
                             crate::android_bridge::set_video_surface_z_on_top(false);
                             crate::android_bridge::set_video_surface_visible(true);
@@ -4769,26 +4800,22 @@ impl FluxPlay {
                                         "android Surface ready — promoting Soft → mediacodec_embed"
                                     );
                                     self.android_want_surface_upgrade = false;
-                                    self.player_close_gen =
-                                        self.player_close_gen.wrapping_add(1);
+                                    self.player_close_gen = self.player_close_gen.wrapping_add(1);
                                     self.invalidate_soft_stage(false);
                                     self.apply_source_headers_for(&ch);
                                     crate::android_bridge::request_audio_focus();
-                                    if crate::android_bridge::poll_audio_focus_held()
-                                        == Some(true)
+                                    if crate::android_bridge::poll_audio_focus_held() == Some(true)
                                     {
                                         self.audio_focus_held = true;
                                     }
                                     match self.session.open_channel(ch) {
                                         Ok(()) => {
                                             self.apply_saved_video_defaults_for_current_play();
-                                            self.status =
-                                                "Surface HQ — MediaCodec".into();
+                                            self.status = "Surface HQ — MediaCodec".into();
                                         }
                                         Err(e) => {
                                             self.android_want_surface_upgrade = true;
-                                            self.status =
-                                                format!("Promotion Surface: {e}");
+                                            self.status = format!("Promotion Surface: {e}");
                                         }
                                     }
                                 }
@@ -4958,7 +4985,9 @@ impl FluxPlay {
                         && !self.session.native.is_running()
                         && matches!(
                             self.session.state,
-                            PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
+                            PlaybackState::Playing
+                                | PlaybackState::Paused
+                                | PlaybackState::Buffering
                         )
                     {
                         let since = self
@@ -5027,7 +5056,11 @@ impl FluxPlay {
                     && self.session.frame_needs_redraw()
                 {
                     let (rw, rh) = self.soft_present_wh();
-                    let hz = self.display_caps.probe.monitor_hz.max(self.display_caps.video_hz);
+                    let hz = self
+                        .display_caps
+                        .probe
+                        .monitor_hz
+                        .max(self.display_caps.video_hz);
                     self.session.set_present_hz(hz);
                     if self.video_pending.is_some() {
                         /* Keep the frame already waiting. Pulling again dropped it
@@ -5045,9 +5078,7 @@ impl FluxPlay {
                     && self.session.has_embedded_video()
                     && matches!(
                         self.session.state,
-                        PlaybackState::Playing
-                            | PlaybackState::Buffering
-                            | PlaybackState::Paused
+                        PlaybackState::Playing | PlaybackState::Buffering | PlaybackState::Paused
                     )
                     && self.session.frame_needs_redraw()
                 {
@@ -5337,9 +5368,9 @@ impl FluxPlay {
                     Some(30) => Some(60),
                     _ => None,
                 };
-                self.sleep_until = self
-                    .sleep_mins
-                    .map(|m| std::time::Instant::now() + std::time::Duration::from_secs(m as u64 * 60));
+                self.sleep_until = self.sleep_mins.map(|m| {
+                    std::time::Instant::now() + std::time::Duration::from_secs(m as u64 * 60)
+                });
                 self.status = match self.sleep_mins {
                     Some(m) => format!("Veille dans {m} min"),
                     None => "Veille off".into(),
@@ -5454,7 +5485,10 @@ impl FluxPlay {
                 self.player_chrome_visible = true;
                 self.player_pointer_at = Some(std::time::Instant::now());
                 if self.session.channel.is_none()
-                    && !matches!(hk, PlayerHotkey::Mute | PlayerHotkey::VolumeUp | PlayerHotkey::VolumeDown)
+                    && !matches!(
+                        hk,
+                        PlayerHotkey::Mute | PlayerHotkey::VolumeUp | PlayerHotkey::VolumeDown
+                    )
                 {
                     // Still allow volume when idle after play
                 }
@@ -6150,8 +6184,11 @@ impl FluxPlay {
                     kind = ?self.form_kind,
                     "add source"
                 );
-                let mut src =
-                    MediaSource::new(self.form_name.trim(), self.form_kind, self.form_endpoint.trim());
+                let mut src = MediaSource::new(
+                    self.form_name.trim(),
+                    self.form_kind,
+                    self.form_endpoint.trim(),
+                );
                 src.username = opt(&self.form_user);
                 src.password = opt(&self.form_pass);
                 src.mac = opt(&self.form_mac);
@@ -6256,10 +6293,7 @@ impl FluxPlay {
                         },
                         |result| match result {
                             Ok(path) => {
-                                crate::android_bridge::start_saf_create(
-                                    "application/zip",
-                                    &path,
-                                );
+                                crate::android_bridge::start_saf_create("application/zip", &path);
                                 Message::ProfileExportDone(Ok(format!(
                                     "{path} — choisissez où l’enregistrer"
                                 )))
@@ -6552,7 +6586,8 @@ impl FluxPlay {
                         .and_then(|i| self.bundle.series.get_mut(i))
                     {
                         patch.apply_series(item);
-                        if let (Some(db), Some(sid)) = (&self.catalog_db, source_id.or(item.source_id))
+                        if let (Some(db), Some(sid)) =
+                            (&self.catalog_db, source_id.or(item.source_id))
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
@@ -6567,7 +6602,8 @@ impl FluxPlay {
                         .and_then(|i| self.bundle.vod.get_mut(i))
                     {
                         patch.apply_vod(item);
-                        if let (Some(db), Some(sid)) = (&self.catalog_db, source_id.or(item.source_id))
+                        if let (Some(db), Some(sid)) =
+                            (&self.catalog_db, source_id.or(item.source_id))
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
@@ -6579,8 +6615,9 @@ impl FluxPlay {
                 }
                 // Refresh open series detail if it was enriched.
                 if let Some(detail) = &self.series_detail {
-                    if let Some(updated) = series_pos(&self.bundle.series, &detail.id, detail.source_id)
-                        .and_then(|i| self.bundle.series.get(i))
+                    if let Some(updated) =
+                        series_pos(&self.bundle.series, &detail.id, detail.source_id)
+                            .and_then(|i| self.bundle.series.get(i))
                     {
                         let mut d = updated.clone();
                         if d.seasons.is_empty() {
@@ -6625,10 +6662,7 @@ impl FluxPlay {
                 );
             }
             Message::ActorLoaded { name, mut card } => {
-                let matches = self
-                    .actor_sheet
-                    .as_ref()
-                    .is_some_and(|s| s.name == name);
+                let matches = self.actor_sheet.as_ref().is_some_and(|s| s.name == name);
                 if !matches {
                     return Task::none();
                 }
@@ -6862,7 +6896,10 @@ impl FluxPlay {
                     self.status = "Aucun GPU détecté".into();
                 } else {
                     let cur = self.settings.gpu_choice.clone();
-                    let idx = devices.iter().position(|d| d.name == cur).unwrap_or(usize::MAX);
+                    let idx = devices
+                        .iter()
+                        .position(|d| d.name == cur)
+                        .unwrap_or(usize::MAX);
                     let next = &devices[(idx.wrapping_add(1)) % devices.len()];
                     self.settings.gpu_choice = next.name.clone();
                     export_gpu_env(&self.settings.gpu_choice);
@@ -6886,13 +6923,13 @@ impl FluxPlay {
                 self.persist();
                 #[cfg(target_os = "android")]
                 if self.session.channel.is_some() {
-                    let caps = crate::android_bridge::poll_android_device_caps()
-                        .unwrap_or_default();
+                    let caps =
+                        crate::android_bridge::poll_android_device_caps().unwrap_or_default();
                     let hdr_plus = caps.has_hdr10_plus() || caps.has_dolby_vision();
-                    let color_mode = self.settings.hdr_mode.android_color_mode(
-                        caps.hdr_capable || caps.mediacodec_hdr,
-                        hdr_plus,
-                    );
+                    let color_mode = self
+                        .settings
+                        .hdr_mode
+                        .android_color_mode(caps.hdr_capable || caps.mediacodec_hdr, hdr_plus);
                     crate::android_bridge::set_display_color_mode(color_mode);
                 }
                 self.status = format!("Mode HDR/couleur : {}", self.settings.hdr_mode.label());
@@ -7183,10 +7220,7 @@ impl FluxPlay {
             Message::SeriesDetailLoaded(result) => match result {
                 Ok(item) => {
                     let eps: usize = item.seasons.iter().map(|s| s.episodes.len()).sum();
-                    let showing = self
-                        .series_detail
-                        .as_ref()
-                        .is_some_and(|d| d.id == item.id);
+                    let showing = self.series_detail.as_ref().is_some_and(|d| d.id == item.id);
                     let quiet = !showing
                         && self
                             .settings
@@ -7203,15 +7237,14 @@ impl FluxPlay {
                     let mut to_persist: Option<SeriesItem> = None;
                     let existing = series_pos(&self.bundle.series, &item.id, item.source_id)
                         .and_then(|i| self.bundle.series.get_mut(i));
-                    let in_catalog =
-                        match existing {
-                            Some(existing) => {
-                                merge_xtream_series_fields(existing, &item);
-                                to_persist = Some(existing.clone());
-                                true
-                            }
-                            None => false,
-                        };
+                    let in_catalog = match existing {
+                        Some(existing) => {
+                            merge_xtream_series_fields(existing, &item);
+                            to_persist = Some(existing.clone());
+                            true
+                        }
+                        None => false,
+                    };
                     if let (Some(db), Some(saved)) = (&self.catalog_db, to_persist) {
                         if let Err(e) = db.persist_series(&saved) {
                             tracing::warn!(error = %e, "catalog persist_series failed");
@@ -7263,30 +7296,55 @@ impl FluxPlay {
                     let Some(source_id) = series.source_id else {
                         continue;
                     };
-                    let Some(row) = by_source.get(&source_id).and_then(|m| m.get(&series.id)) else {
+                    let Some(row) = by_source.get(&source_id).and_then(|m| m.get(&series.id))
+                    else {
                         continue;
                     };
                     if series.actors.as_ref().is_some_and(|s| !s.trim().is_empty()) {
                         continue;
                     }
                     series.actors = row.0.clone();
-                    if series.director.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    if series
+                        .director
+                        .as_ref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                    {
                         series.director = row.1.clone();
                     }
-                    if series.runtime.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    if series
+                        .runtime
+                        .as_ref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                    {
                         series.runtime = row.2.clone();
                     }
                 }
                 if let Some(detail) = &mut self.series_detail {
                     if let Some(source_id) = detail.source_id {
-                        if let Some(row) = by_source.get(&source_id).and_then(|m| m.get(&detail.id)) {
-                            if detail.actors.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        if let Some(row) = by_source.get(&source_id).and_then(|m| m.get(&detail.id))
+                        {
+                            if detail
+                                .actors
+                                .as_ref()
+                                .map(|s| s.trim().is_empty())
+                                .unwrap_or(true)
+                            {
                                 detail.actors = row.0.clone();
-                                if detail.director.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true)
+                                if detail
+                                    .director
+                                    .as_ref()
+                                    .map(|s| s.trim().is_empty())
+                                    .unwrap_or(true)
                                 {
                                     detail.director = row.1.clone();
                                 }
-                                if detail.runtime.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true)
+                                if detail
+                                    .runtime
+                                    .as_ref()
+                                    .map(|s| s.trim().is_empty())
+                                    .unwrap_or(true)
                                 {
                                     detail.runtime = row.2.clone();
                                 }
@@ -7294,9 +7352,11 @@ impl FluxPlay {
                         }
                     }
                 }
-                if self.series_detail.as_ref().is_some_and(|d| {
-                    d.actors.as_ref().is_some_and(|s| !s.trim().is_empty())
-                }) {
+                if self
+                    .series_detail
+                    .as_ref()
+                    .is_some_and(|d| d.actors.as_ref().is_some_and(|s| !s.trim().is_empty()))
+                {
                     return self.request_cast_photos();
                 }
             }
@@ -7312,10 +7372,7 @@ impl FluxPlay {
                 self.detail_meta_loading = false;
                 self.episode_flat.clear();
                 self.browse_scroll_y = 0.0;
-                return Task::batch([
-                    self.rebuild_browse_index(),
-                    self.refresh_browse_art(),
-                ]);
+                return Task::batch([self.rebuild_browse_index(), self.refresh_browse_art()]);
             }
             Message::OpenVodDetail(id, source_id) => {
                 self.pressed_mosaic = None;
@@ -7345,9 +7402,7 @@ impl FluxPlay {
                     // Lance le téléchargement du cache en arrière-plan et stocke
                     // l'intention de lecture pour reprendre quand le cache est prêt.
                     self.pending_play = Some((item.stream_url.clone(), item.name.clone()));
-                    return Task::batch([
-                        self.ensure_cached_task(item.stream_url.clone()),
-                    ]);
+                    return Task::batch([self.ensure_cached_task(item.stream_url.clone())]);
                 }
                 self.detail_meta_loading = true;
                 self.status = format!("{} — fiche", crate::names::display_title(&item.name));
@@ -7485,10 +7540,7 @@ impl FluxPlay {
                 self.actor_sheet = None;
                 self.detail_meta_loading = false;
                 self.browse_scroll_y = 0.0;
-                return Task::batch([
-                    self.rebuild_browse_index(),
-                    self.refresh_browse_art(),
-                ]);
+                return Task::batch([self.rebuild_browse_index(), self.refresh_browse_art()]);
             }
             Message::DetailMetaLoaded {
                 is_series,
@@ -7566,8 +7618,10 @@ impl FluxPlay {
                             if detail.seasons.is_empty() {
                                 detail.seasons = seasons;
                             }
-                            self.status =
-                                format!("{} · fiche IMDb", crate::names::display_title(&detail.name));
+                            self.status = format!(
+                                "{} · fiche IMDb",
+                                crate::names::display_title(&detail.name)
+                            );
                         }
                     }
                 } else {
@@ -7591,8 +7645,10 @@ impl FluxPlay {
                     if let Some(detail) = &mut self.vod_detail {
                         if detail.id == id {
                             patch.apply_vod(detail);
-                            self.status =
-                                format!("{} · fiche IMDb", crate::names::display_title(&detail.name));
+                            self.status = format!(
+                                "{} · fiche IMDb",
+                                crate::names::display_title(&detail.name)
+                            );
                         }
                     }
                 }
@@ -7821,12 +7877,8 @@ impl FluxPlay {
             return None;
         }
         self.series_credits_filled = true;
-        let sources: Vec<MediaSource> = self
-            .sources
-            .iter()
-            .filter(|s| s.enabled)
-            .cloned()
-            .collect();
+        let sources: Vec<MediaSource> =
+            self.sources.iter().filter(|s| s.enabled).cloned().collect();
         let ids: Vec<Uuid> = sources.iter().map(|s| s.id).collect();
         Some(Task::perform(
             async move {
@@ -7840,7 +7892,9 @@ impl FluxPlay {
                         }
                         if let Some(db) = &db {
                             match db.patch_series_credits(src.id, &credits) {
-                                Ok(n) => tracing::info!(n, source_id = %src.id, "series credits stored"),
+                                Ok(n) => {
+                                    tracing::info!(n, source_id = %src.id, "series credits stored")
+                                }
                                 Err(e) => tracing::warn!(error = %e, "series credits store failed"),
                             }
                         }
@@ -7863,12 +7917,20 @@ impl FluxPlay {
             let Some(detail) = &self.series_detail else {
                 return Task::none();
             };
-            (detail.id.clone(), detail.name.clone(), detail.imdb_id.clone())
+            (
+                detail.id.clone(),
+                detail.name.clone(),
+                detail.imdb_id.clone(),
+            )
         } else {
             let Some(detail) = &self.vod_detail else {
                 return Task::none();
             };
-            (detail.id.clone(), detail.name.clone(), detail.imdb_id.clone())
+            (
+                detail.id.clone(),
+                detail.name.clone(),
+                detail.imdb_id.clone(),
+            )
         };
         let kind = if is_series { "series" } else { "movie" };
         Task::perform(
@@ -8110,11 +8172,7 @@ impl FluxPlay {
         if let Some(id) = category_id.filter(|s| !s.is_empty()) {
             if let Some(cat) = self.bundle.categories.iter().find(|c| c.id == id) {
                 let label = crate::names::category_label(&cat.name);
-                let piece = label
-                    .rsplit('·')
-                    .next()
-                    .unwrap_or(label.as_str())
-                    .trim();
+                let piece = label.rsplit('·').next().unwrap_or(label.as_str()).trim();
                 push(&mut parts, piece);
             }
         }
@@ -8153,7 +8211,9 @@ impl FluxPlay {
         let Some(rank) = crate::metadata::age_rank(label) else {
             return false;
         };
-        self.settings.hide_age_under.is_some_and(|under| rank <= under)
+        self.settings
+            .hide_age_under
+            .is_some_and(|under| rank <= under)
             || self.settings.hide_age_over.is_some_and(|over| rank >= over)
     }
 
@@ -8177,10 +8237,7 @@ impl FluxPlay {
         if !self.age_filter_on() {
             return true;
         }
-        let shelf = channel
-            .group
-            .as_deref()
-            .and_then(shelf_age_label);
+        let shelf = channel.group.as_deref().and_then(shelf_age_label);
         !self.age_is_hidden(shelf.as_deref())
     }
 
@@ -8188,31 +8245,39 @@ impl FluxPlay {
     fn apply_poster_caption(&mut self, row: &PosterCaption) -> bool {
         let snap = if row.series {
             // Scope by row.source_id: content ids collide across panels.
-            self.bundle.series.iter().find(|s| {
-                s.id == row.id && row.source_id.is_none_or(|sid| s.source_id == Some(sid))
-            }).map(|s| {
-                (
-                    s.year.clone(),
-                    s.genre.clone(),
-                    s.rated.clone(),
-                    s.category_id.clone(),
-                    s.name.clone(),
-                    s.source_id,
-                )
-            })
+            self.bundle
+                .series
+                .iter()
+                .find(|s| {
+                    s.id == row.id && row.source_id.is_none_or(|sid| s.source_id == Some(sid))
+                })
+                .map(|s| {
+                    (
+                        s.year.clone(),
+                        s.genre.clone(),
+                        s.rated.clone(),
+                        s.category_id.clone(),
+                        s.name.clone(),
+                        s.source_id,
+                    )
+                })
         } else {
-            self.bundle.vod.iter().find(|v| {
-                v.id == row.id && row.source_id.is_none_or(|sid| v.source_id == Some(sid))
-            }).map(|v| {
-                (
-                    v.year.clone(),
-                    v.genre.clone(),
-                    v.rated.clone(),
-                    v.category_id.clone(),
-                    v.name.clone(),
-                    v.source_id,
-                )
-            })
+            self.bundle
+                .vod
+                .iter()
+                .find(|v| {
+                    v.id == row.id && row.source_id.is_none_or(|sid| v.source_id == Some(sid))
+                })
+                .map(|v| {
+                    (
+                        v.year.clone(),
+                        v.genre.clone(),
+                        v.rated.clone(),
+                        v.category_id.clone(),
+                        v.name.clone(),
+                        v.source_id,
+                    )
+                })
         };
         let Some((year, genre, rated, category_id, name, source_id)) = snap else {
             return false;
@@ -8223,7 +8288,12 @@ impl FluxPlay {
             None
         };
         let rated = if self
-            .resolved_age_label(rated.as_deref(), genre.as_deref(), category_id.as_deref(), &name)
+            .resolved_age_label(
+                rated.as_deref(),
+                genre.as_deref(),
+                category_id.as_deref(),
+                &name,
+            )
             .is_none()
         {
             row.rated.clone()
@@ -8286,9 +8356,11 @@ impl FluxPlay {
             if let Some(seasons) = seasons {
                 // row.source_id / sid scopes the lookup to the right profile:
                 // content ids collide across panels.
-                if let Some(updated) = self.bundle.series.iter().find(|s| {
-                    s.id == id && sid.is_none_or(|sid_val| s.source_id == Some(sid_val))
-                }) {
+                if let Some(updated) =
+                    self.bundle.series.iter().find(|s| {
+                        s.id == id && sid.is_none_or(|sid_val| s.source_id == Some(sid_val))
+                    })
+                {
                     let mut d = updated.clone();
                     if d.seasons.is_empty() {
                         d.seasons = seasons;
@@ -8297,9 +8369,12 @@ impl FluxPlay {
                 }
             }
         } else if self.vod_detail.as_ref().is_some_and(|v| v.id == id) {
-            if let Some(updated) = self.bundle.vod.iter().find(|v| {
-                v.id == id && sid.is_none_or(|sid_val| v.source_id == Some(sid_val))
-            }) {
+            if let Some(updated) = self
+                .bundle
+                .vod
+                .iter()
+                .find(|v| v.id == id && sid.is_none_or(|sid_val| v.source_id == Some(sid_val)))
+            {
                 self.vod_detail = Some(updated.clone());
             }
         }
@@ -8493,8 +8568,7 @@ impl FluxPlay {
                         self.refresh_browse_art(),
                     ]);
                 }
-                Tab::Live | Tab::Epg if self.selected_group.is_none() =>
-                {
+                Tab::Live | Tab::Epg if self.selected_group.is_none() => {
                     // Live-only contiguous catalog → identity; mixed → cheap index of Live kinds.
                     let all_live = self
                         .bundle
@@ -8569,7 +8643,13 @@ impl FluxPlay {
                         )
                     })
                     .map(|(i, v)| {
-                        (i, String::new(), String::new(), v.category_id.clone(), v.source_id)
+                        (
+                            i,
+                            String::new(),
+                            String::new(),
+                            v.category_id.clone(),
+                            v.source_id,
+                        )
                     })
                     .collect()
             } else {
@@ -8599,58 +8679,63 @@ impl FluxPlay {
         } else {
             Vec::new()
         };
-        let series_rows: BrowseRows =
-            if matches!(tab, Tab::Series) {
-                let split_shelf = series_cat.as_ref().is_some_and(|s| {
-                    !matches!(
-                        crate::names::category_shelf(&s.id).1,
-                        crate::names::CategoryShelf::Plain
-                    )
-                });
-                if q.is_empty() && lang.is_none() && !split_shelf && !strip_adult && !pull_adult {
-                    self.bundle
-                        .series
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, s)| {
-                            self.media_age_visible(
-                                s.rated.as_deref(),
-                                s.genre.as_deref(),
-                                s.category_id.as_deref(),
-                                &s.name,
-                            )
-                        })
-                        .map(|(i, s)| {
-                            (i, String::new(), String::new(), s.category_id.clone(), s.source_id)
-                        })
-                        .collect()
-                } else {
-                    self.bundle
-                        .series
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, s)| {
-                            self.media_age_visible(
-                                s.rated.as_deref(),
-                                s.genre.as_deref(),
-                                s.category_id.as_deref(),
-                                &s.name,
-                            )
-                        })
-                        .map(|(i, s)| {
-                            (
-                                i,
-                                s.id.clone(),
-                                shelf_probe(&s.name, s.genre.as_deref()),
-                                s.category_id.clone(),
-                                s.source_id,
-                            )
-                        })
-                        .collect()
-                }
+        let series_rows: BrowseRows = if matches!(tab, Tab::Series) {
+            let split_shelf = series_cat.as_ref().is_some_and(|s| {
+                !matches!(
+                    crate::names::category_shelf(&s.id).1,
+                    crate::names::CategoryShelf::Plain
+                )
+            });
+            if q.is_empty() && lang.is_none() && !split_shelf && !strip_adult && !pull_adult {
+                self.bundle
+                    .series
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        self.media_age_visible(
+                            s.rated.as_deref(),
+                            s.genre.as_deref(),
+                            s.category_id.as_deref(),
+                            &s.name,
+                        )
+                    })
+                    .map(|(i, s)| {
+                        (
+                            i,
+                            String::new(),
+                            String::new(),
+                            s.category_id.clone(),
+                            s.source_id,
+                        )
+                    })
+                    .collect()
             } else {
-                Vec::new()
-            };
+                self.bundle
+                    .series
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        self.media_age_visible(
+                            s.rated.as_deref(),
+                            s.genre.as_deref(),
+                            s.category_id.as_deref(),
+                            &s.name,
+                        )
+                    })
+                    .map(|(i, s)| {
+                        (
+                            i,
+                            s.id.clone(),
+                            shelf_probe(&s.name, s.genre.as_deref()),
+                            s.category_id.clone(),
+                            s.source_id,
+                        )
+                    })
+                    .collect()
+            }
+        } else {
+            Vec::new()
+        };
 
         progress.reset(1);
         // Check out the open catalog DB for the FTS search instead of
@@ -8692,13 +8777,11 @@ impl FluxPlay {
         )
     }
 
-
     fn finish_browse_index_rebuild(&mut self) {
         self.art_warm_active = !self.browse_index.is_empty()
             && self.vod_detail.is_none()
             && !(matches!(self.tab, Tab::Series) && self.series_detail.is_some());
-        self.browse_slice =
-            self.content_virtual_slice(self.browse_scroll_y, self.browse_view_h);
+        self.browse_slice = self.content_virtual_slice(self.browse_scroll_y, self.browse_view_h);
     }
 
     fn rebuild_episode_flat(&mut self) {
@@ -8854,10 +8937,12 @@ impl FluxPlay {
             return None;
         }
         match kind {
-            ContentKind::Series => self.bundle.series.iter().find(|s| {
-                crate::names::display_title(&s.name).eq_ignore_ascii_case(&needle)
-            })
-            .and_then(crate::images::series_cover_url),
+            ContentKind::Series => self
+                .bundle
+                .series
+                .iter()
+                .find(|s| crate::names::display_title(&s.name).eq_ignore_ascii_case(&needle))
+                .and_then(crate::images::series_cover_url),
             ContentKind::Vod => self
                 .bundle
                 .vod
@@ -8888,7 +8973,11 @@ impl FluxPlay {
     fn prefetch_shelf_art(&mut self) -> Task<Message> {
         self.remember_history_art();
         let urls: Vec<String> = match (self.tab, self.shelf) {
-            (_, Shelf::History) => self.history_art.iter().map(|(_, url)| url.clone()).collect(),
+            (_, Shelf::History) => self
+                .history_art
+                .iter()
+                .map(|(_, url)| url.clone())
+                .collect(),
             (Tab::Series, Shelf::Favorites) => self
                 .bundle
                 .series
@@ -9064,8 +9153,12 @@ impl FluxPlay {
                 manga_on,
                 0,
             ));
-            self.cat_entries
-                .push((Some(adult), crate::names::shelf_label(raw, true), adult_on, 0));
+            self.cat_entries.push((
+                Some(adult),
+                crate::names::shelf_label(raw, true),
+                adult_on,
+                0,
+            ));
         } else {
             let active = selected_ok(&sel);
             self.cat_entries
@@ -9091,7 +9184,9 @@ impl FluxPlay {
             .find(|c| {
                 c.content == kind
                     && c.id == base
-                    && selected.source_id.is_none_or(|sid| c.source_id == Some(sid))
+                    && selected
+                        .source_id
+                        .is_none_or(|sid| c.source_id == Some(sid))
             })
             .map(|c| c.name.as_str())
         else {
@@ -9127,7 +9222,9 @@ impl FluxPlay {
             .find(|c| {
                 c.content == kind
                     && (c.id == base || c.id == selected.id)
-                    && selected.source_id.is_none_or(|sid| c.source_id == Some(sid))
+                    && selected
+                        .source_id
+                        .is_none_or(|sid| c.source_id == Some(sid))
             })
             .and_then(|c| crate::names::parse_category(&c.name).code);
         let Some(lang) = lang else {
@@ -9150,7 +9247,9 @@ impl FluxPlay {
                     .filter(|c| {
                         c.content == kind
                             && c.id != base
-                            && selected.source_id.is_none_or(|sid| c.source_id == Some(sid))
+                            && selected
+                                .source_id
+                                .is_none_or(|sid| c.source_id == Some(sid))
                             && crate::names::parse_category(&c.name).code.as_deref()
                                 == Some(lang.as_str())
                             && crate::names::is_adult_donor_category(&c.name)
@@ -9163,7 +9262,9 @@ impl FluxPlay {
                 let strip = self.bundle.categories.iter().any(|c| {
                     c.content == kind
                         && c.id == selected.id
-                        && selected.source_id.is_none_or(|sid| c.source_id == Some(sid))
+                        && selected
+                            .source_id
+                            .is_none_or(|sid| c.source_id == Some(sid))
                         && crate::names::is_adult_donor_category(&c.name)
                 });
                 (Vec::new(), strip)
@@ -9266,13 +9367,8 @@ impl FluxPlay {
         };
         let _ = tile_w;
         let rows = len.div_ceil(per_row);
-        let slice = browser::virtual_slice(
-            self.browse_scroll_y,
-            self.browse_view_h,
-            row_h,
-            rows,
-            0,
-        );
+        let slice =
+            browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, rows, 0);
         (slice.start * per_row).min(len)..(slice.end * per_row).min(len)
     }
 
@@ -9318,7 +9414,8 @@ impl FluxPlay {
                     start = start.saturating_sub(lead_rows / 2);
                 }
                 let start_i = start.saturating_mul(cols);
-                let end_i = (end.saturating_mul(cols)).min(self.shown_count(self.browse_index.len()));
+                let end_i =
+                    (end.saturating_mul(cols)).min(self.shown_count(self.browse_index.len()));
                 start_i..end_i
             }
             Tab::Live | Tab::Epg => {
@@ -9431,10 +9528,7 @@ impl FluxPlay {
         urls: impl IntoIterator<Item = String>,
         max: usize,
     ) -> Task<Message> {
-        self.prefetch_art(
-            urls.into_iter().map(|url| (url, None)).collect(),
-            max,
-        )
+        self.prefetch_art(urls.into_iter().map(|url| (url, None)).collect(), max)
     }
 
     /// `source_id` hits the profile disk cache. `None` misses it and re-downloads.
@@ -9454,7 +9548,9 @@ impl FluxPlay {
                     .map(|url| (url, None)),
             )
             .collect();
-        let room = self.images.max_inflight
+        let room = self
+            .images
+            .max_inflight
             .saturating_sub(self.images.inflight_len())
             .min(max);
         if room == 0 {
@@ -9482,7 +9578,11 @@ impl FluxPlay {
                 self.images.request(&url, sid)
             {
                 tasks.push(Task::perform(
-                    crate::images::fetch_image_prepared_edged(u, source_id, self.images.decode_edge_px),
+                    crate::images::fetch_image_prepared_edged(
+                        u,
+                        source_id,
+                        self.images.decode_edge_px,
+                    ),
                     Message::ImageLoaded,
                 ));
             }
@@ -9529,7 +9629,9 @@ impl FluxPlay {
     /// How many browse_index entries to warm after load (~8–12 mosaic screens).
     fn art_warm_target(&self) -> usize {
         let cols = self.layout_metrics().cols.max(1);
-        (cols.saturating_mul(56)).clamp(160, 560).min(self.browse_index.len())
+        (cols.saturating_mul(56))
+            .clamp(160, 560)
+            .min(self.browse_index.len())
     }
 
     fn art_url_for_browse_pos(&self, pos: usize) -> Option<String> {
@@ -9559,9 +9661,7 @@ impl FluxPlay {
     fn art_url_source_at(&self, pos: usize) -> Option<Uuid> {
         let i = self.browse_index.get(pos)?;
         match self.tab {
-            Tab::Live | Tab::Epg => {
-                self.bundle.channels.get(i).and_then(|c| c.source_id)
-            }
+            Tab::Live | Tab::Epg => self.bundle.channels.get(i).and_then(|c| c.source_id),
             Tab::Vod if self.vod_detail.is_none() => {
                 self.bundle.vod.get(i).and_then(|v| v.source_id)
             }
@@ -9578,10 +9678,7 @@ impl FluxPlay {
             Tab::Vod | Tab::Series => {
                 let (cols, tile_w) = self.poster_grid();
                 let screen = self.onscreen_browse_range(cols, tile_w);
-                let end = screen
-                    .end
-                    .saturating_add(cols)
-                    .min(self.browse_index.len());
+                let end = screen.end.saturating_add(cols).min(self.browse_index.len());
                 screen.start..end
             }
             Tab::Live | Tab::Epg => {
@@ -9628,9 +9725,7 @@ impl FluxPlay {
     fn poster_source_at(&self, pos: usize) -> Option<Uuid> {
         let i = self.browse_index.get(pos)?;
         match self.tab {
-            Tab::Live | Tab::Epg => {
-                self.bundle.channels.get(i).and_then(|c| c.source_id)
-            }
+            Tab::Live | Tab::Epg => self.bundle.channels.get(i).and_then(|c| c.source_id),
             Tab::Vod => self.bundle.vod.get(i).and_then(|v| v.source_id),
             Tab::Series => self.bundle.series.get(i).and_then(|s| s.source_id),
             _ => None,
@@ -9706,7 +9801,9 @@ impl FluxPlay {
             return Task::none();
         }
         let mut tasks = Vec::new();
-        let room = self.images.max_inflight
+        let room = self
+            .images
+            .max_inflight
             .saturating_sub(self.images.inflight_len())
             .min(18);
         if room == 0 {
@@ -9725,7 +9822,11 @@ impl FluxPlay {
                 crate::images::RequestOutcome::Fetch { url: u, source_id } => {
                     self.art_warm_cursor += 1;
                     tasks.push(Task::perform(
-                        crate::images::fetch_image_prepared_edged(u, source_id, self.images.decode_edge_px),
+                        crate::images::fetch_image_prepared_edged(
+                            u,
+                            source_id,
+                            self.images.decode_edge_px,
+                        ),
                         Message::ImageLoaded,
                     ));
                 }
@@ -9792,15 +9893,9 @@ impl FluxPlay {
                 // exige une borne haute >= borne basse, on plafonne donc à
                 // max(max_inflight, 20) pour couvrir au moins un écran.
                 let hi = self.images.max_inflight.max(20);
-                screen
-                    .len()
-                    .saturating_add(grid_cols)
-                    .clamp(20, hi)
+                screen.len().saturating_add(grid_cols).clamp(20, hi)
             } else {
-                self.display_caps
-                    .tuning
-                    .image_prefetch
-                    .max(screen.len())
+                self.display_caps.tuning.image_prefetch.max(screen.len())
             };
             return self.prefetch_art(queued, cap);
         }
@@ -9822,7 +9917,8 @@ impl FluxPlay {
             }
             Tab::Vod => {
                 if let Some(d) = &self.vod_detail {
-                    if let Some(u) = crate::images::pick_art(None, d.poster.as_deref(), None, None) {
+                    if let Some(u) = crate::images::pick_art(None, d.poster.as_deref(), None, None)
+                    {
                         urls.push(u);
                     }
                 } else {
@@ -9901,10 +9997,7 @@ impl FluxPlay {
             .display_panel
             .eq_filter(oled_hint)
             .map(ToString::to_string);
-        let color_adjust = self
-            .settings
-            .display_panel
-            .color_adjust(oled_hint, false);
+        let color_adjust = self.settings.display_panel.color_adjust(oled_hint, false);
         let surface = self.session.native.android_surface_present();
         let soft_vf = if surface {
             None
@@ -10031,8 +10124,7 @@ impl FluxPlay {
             if self.android_surface_misses >= 60 {
                 if let Some((wid, wh)) = crate::android_bridge::prepare_surface_present() {
                     if self.session.native.rebind_android_surface(wid, Some(wh)) {
-                        self.android_surface_gen =
-                            crate::android_bridge::poll_surface_state().gen;
+                        self.android_surface_gen = crate::android_bridge::poll_surface_state().gen;
                         self.android_surface_misses = 0;
                         tracing::info!(wid, ?wh, "android surface re-prepared after miss streak");
                         return;
@@ -10079,8 +10171,7 @@ impl FluxPlay {
             .options_mut()
             .android_surface_wh
             .unwrap_or((0, 0));
-        let size_changed =
-            st.w >= 64 && st.h >= 64 && (st.w != prev_wh.0 || st.h != prev_wh.1);
+        let size_changed = st.w >= 64 && st.h >= 64 && (st.w != prev_wh.0 || st.h != prev_wh.1);
         // Size-only churn (chrome inset / BLAST) must NOT acquire a new wid GlobalRef —
         // that tears down zero-copy MediaCodec mid-play → autoconvert nv12 / "no video".
         if size_changed && !gen_changed {
@@ -10113,7 +10204,11 @@ impl FluxPlay {
                     Ok(()) => {
                         self.android_surface_gen = st.gen;
                         self.android_surface_misses = 0;
-                        tracing::info!(wid, ?wh, "android chaîne rouverte après rebind Surface (nouveau wid pré-init)");
+                        tracing::info!(
+                            wid,
+                            ?wh,
+                            "android chaîne rouverte après rebind Surface (nouveau wid pré-init)"
+                        );
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "android réouverture après rebind Surface échouée");
@@ -10132,9 +10227,8 @@ impl FluxPlay {
             .as_ref()
             .map(|c| c.refresh_modes.as_slice())
             .unwrap_or(&[]);
-        let hz = fluxplay_player::AndroidDeviceCaps::snap_present_hz_with_modes(
-            content, panel, modes,
-        );
+        let hz =
+            fluxplay_player::AndroidDeviceCaps::snap_present_hz_with_modes(content, panel, modes);
         crate::android_bridge::set_video_frame_rate(hz);
     }
 
@@ -10242,7 +10336,11 @@ impl FluxPlay {
         let at = chrono::Utc::now();
         let mut now_map: std::collections::HashMap<
             String,
-            (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>, String),
+            (
+                chrono::DateTime<chrono::Utc>,
+                chrono::DateTime<chrono::Utc>,
+                String,
+            ),
         > = std::collections::HashMap::new();
         for p in &self.bundle.epg {
             if p.title.trim().is_empty() || p.start > at || at >= p.stop {
@@ -10281,9 +10379,8 @@ impl FluxPlay {
                 })
                 .or_insert((p.start, p.title.clone()));
         }
-        let clock = |t: chrono::DateTime<chrono::Utc>| {
-            t.with_timezone(&Local).format("%H:%M").to_string()
-        };
+        let clock =
+            |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&Local).format("%H:%M").to_string();
         self.epg_now = now_map
             .into_iter()
             .map(|(k, (start, _, title))| (k, format!("{}  {title}", clock(start))))
@@ -10395,7 +10492,11 @@ impl FluxPlay {
         enabled()
             .find(|s| {
                 s.endpoints().iter().any(|e| {
-                    let e = if e.contains("://") { e.to_string() } else { format!("http://{e}") };
+                    let e = if e.contains("://") {
+                        e.to_string()
+                    } else {
+                        format!("http://{e}")
+                    };
                     url::Url::parse(&e)
                         .ok()
                         .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case(&host)))
@@ -10669,7 +10770,7 @@ impl FluxPlay {
                     .unwrap_or(0);
                 // One season of tall cards, plus the synopsis and the cast under them.
                 (n as f32).mul_add(280.0, 1400.0).max(view_h)
-            },
+            }
             Tab::Live | Tab::Epg => {
                 let (cols, _tile_w) = self.live_grid();
                 let rows = self.shown_count(self.browse_index.len()).div_ceil(cols);
@@ -10711,9 +10812,7 @@ impl FluxPlay {
         if self.cached_file_urls.contains_key(&url) || self.global_cache_can_play(&url) {
             return Task::none();
         }
-        crate::video_cache::start_cache_download(url, None).map(|e| {
-            Message::VideoCacheEvent(e)
-        })
+        crate::video_cache::start_cache_download(url, None).map(Message::VideoCacheEvent)
     }
 
     /// Vérifie si le cache global peut lire `url` (head prêt).
@@ -10803,9 +10902,7 @@ impl FluxPlay {
         // No DB: merge enrichment from RAM then replace.
         let merged = merge_part_with_existing(&self.bundle, source_id, part);
         replace_source_bundle(&mut self.bundle, source_id, merged);
-        crate::catalog_db::BundleApplyKind::Updated {
-            preserved_meta: 0,
-        }
+        crate::catalog_db::BundleApplyKind::Updated { preserved_meta: 0 }
     }
 
     /// Probe the servers of a profile with mirrors (playback and downloads
@@ -10844,12 +10941,13 @@ impl FluxPlay {
         let Some(src) = self.sources.iter().find(|s| s.id == id).cloned() else {
             return Task::none();
         };
-        Task::perform(async move { load_one(src).await.map(Arc::new) }, move |result| {
-            Message::SourceLoaded {
+        Task::perform(
+            async move { load_one(src).await.map(Arc::new) },
+            move |result| Message::SourceLoaded {
                 source_id: id,
                 result,
-            }
-        })
+            },
+        )
     }
 
     fn rebuild_bundle_from_cache_task(&mut self) -> Task<Message> {
@@ -10872,7 +10970,12 @@ impl FluxPlay {
     }
 
     fn load_catalog_task(&mut self, parts: crate::catalog_db::CatalogParts) -> Task<Message> {
-        let ids: Vec<Uuid> = self.sources.iter().filter(|s| s.enabled).map(|s| s.id).collect();
+        let ids: Vec<Uuid> = self
+            .sources
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.id)
+            .collect();
         if self.catalog_db.is_none() {
             self.catalog_db = crate::catalog_db::CatalogDb::open(&ids);
         }
@@ -10911,7 +11014,12 @@ impl FluxPlay {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let Some(db) = &self.catalog_db else {
-            return self.sources.iter().filter(|s| s.enabled).map(|s| s.id).collect();
+            return self
+                .sources
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.id)
+                .collect();
         };
         self.sources
             .iter()
@@ -10972,11 +11080,14 @@ impl FluxPlay {
         let pos = self.session.position_secs;
         match self.play_stall_at {
             Some((prev, at)) if (pos - prev).abs() < 0.35 => {
-                if at.elapsed() >= std::time::Duration::from_secs(18) && self.play_stall_kicks < 2
-                {
+                if at.elapsed() >= std::time::Duration::from_secs(18) && self.play_stall_kicks < 2 {
                     self.play_stall_kicks = self.play_stall_kicks.saturating_add(1);
                     self.play_stall_at = Some((pos, std::time::Instant::now()));
-                    tracing::info!(pos, kicks = self.play_stall_kicks, "playback frozen, nudging");
+                    tracing::info!(
+                        pos,
+                        kicks = self.play_stall_kicks,
+                        "playback frozen, nudging"
+                    );
                     if self.play_stall_kicks >= 2 {
                         self.session.restart();
                         self.session.seek_absolute(pos);
@@ -11064,12 +11175,7 @@ impl FluxPlay {
             return Task::none();
         };
         self.alert_checked.insert(alert.series_id.clone());
-        let Some(series) = self
-            .bundle
-            .series
-            .iter()
-            .find(|s| s.id == alert.series_id)
-        else {
+        let Some(series) = self.bundle.series.iter().find(|s| s.id == alert.series_id) else {
             return Task::none();
         };
         let Some(src) = series
@@ -11134,11 +11240,7 @@ impl FluxPlay {
         container(col).padding(16).into()
     }
 
-    fn with_notices<'a>(
-        &'a self,
-        page: Element<'a, Message>,
-        ui: UiTheme,
-    ) -> Element<'a, Message> {
+    fn with_notices<'a>(&'a self, page: Element<'a, Message>, ui: UiTheme) -> Element<'a, Message> {
         if self.notices.is_empty() {
             page
         } else {
@@ -11189,17 +11291,17 @@ impl FluxPlay {
         }
         if parts.vod {
             self.bundle.vod = bundle.vod;
-            self.bundle.vod.sort_by(|a, b| {
-                b.added.unwrap_or(0).cmp(&a.added.unwrap_or(0))
-            });
+            self.bundle
+                .vod
+                .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
             self.bundle.series.clear();
             self.bundle.channels.clear();
         }
         if parts.series {
             self.bundle.series = bundle.series;
-            self.bundle.series.sort_by(|a, b| {
-                b.added.unwrap_or(0).cmp(&a.added.unwrap_or(0))
-            });
+            self.bundle
+                .series
+                .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
             self.bundle.vod.clear();
             self.bundle.channels.clear();
         }
@@ -11253,9 +11355,9 @@ impl FluxPlay {
         let key = fluxplay_core::models::series_history_key(playing);
         let from_open = self.series_detail.as_ref().and_then(|d| {
             let hit = fluxplay_core::models::series_history_key(&d.name) == key
-                || d.seasons.iter().any(|s| {
-                    s.episodes.iter().any(|e| e.stream_url == episode_url)
-                });
+                || d.seasons
+                    .iter()
+                    .any(|s| s.episodes.iter().any(|e| e.stream_url == episode_url));
             hit.then(|| {
                 (
                     d.id.clone(),
@@ -11297,7 +11399,12 @@ impl FluxPlay {
             .push_series_recent(&id, &series_name, episode_url, poster, note);
     }
 
-    fn episode_code(&self, series_id: &str, source_id: Option<Uuid>, episode_url: &str) -> Option<String> {
+    fn episode_code(
+        &self,
+        series_id: &str,
+        source_id: Option<Uuid>,
+        episode_url: &str,
+    ) -> Option<String> {
         let code = |item: &SeriesItem| -> Option<String> {
             for season in &item.seasons {
                 for ep in &season.episodes {
@@ -11316,7 +11423,10 @@ impl FluxPlay {
                 return Some(found);
             }
         }
-        let raw = self.catalog_db.as_ref()?.payload_by_id("series", source_id, series_id)?;
+        let raw = self
+            .catalog_db
+            .as_ref()?
+            .payload_by_id("series", source_id, series_id)?;
         code(&serde_json::from_str::<SeriesItem>(&raw).ok()?)
     }
 
@@ -11343,8 +11453,8 @@ impl FluxPlay {
             return;
         }
         if let Some(prev) = self.settings.watch_get(&key) {
-            let moved = (prev.position_secs - pos).abs() >= 4.0
-                || (dur > 1.0 && prev.duration_secs < 1.0);
+            let moved =
+                (prev.position_secs - pos).abs() >= 4.0 || (dur > 1.0 && prev.duration_secs < 1.0);
             if !moved && (!force || (prev.position_secs - pos).abs() < 1.5) {
                 return;
             }
@@ -11485,12 +11595,16 @@ impl FluxPlay {
         let art = series_id
             .as_ref()
             .and_then(|id| {
-                self.bundle.series.iter().find(|s| &s.id == id).and_then(|s| {
-                    s.cover
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .or(s.banner.clone().filter(|u| !u.is_empty()))
-                })
+                self.bundle
+                    .series
+                    .iter()
+                    .find(|s| &s.id == id)
+                    .and_then(|s| {
+                        s.cover
+                            .clone()
+                            .filter(|u| !u.is_empty())
+                            .or(s.banner.clone().filter(|u| !u.is_empty()))
+                    })
             })
             .or_else(|| r.logo.clone().filter(|s| !s.is_empty()));
         let open = if let Some(id) = series_id {
@@ -11566,7 +11680,11 @@ impl FluxPlay {
         self.fetch_series_queue(current_url, title)
     }
 
-    fn queue_from_catalog(&self, current_url: &str, title: &str) -> Option<(Vec<(String, String)>, usize)> {
+    fn queue_from_catalog(
+        &self,
+        current_url: &str,
+        title: &str,
+    ) -> Option<(Vec<(String, String)>, usize)> {
         for series in self.series_matches(title) {
             let Some(raw) = self
                 .catalog_db
@@ -11628,11 +11746,14 @@ impl FluxPlay {
             .find(|s| s.enabled && wanted.map(|id| id == s.id).unwrap_or(false))
             .cloned()
             .or_else(|| {
-                self.sources.iter().find(|s| {
-                    s.enabled
-                        && (s.kind == SourceKind::Xtream
-                            || fluxplay_providers::parse_xtream_get_php(&s.endpoint).is_some())
-                }).cloned()
+                self.sources
+                    .iter()
+                    .find(|s| {
+                        s.enabled
+                            && (s.kind == SourceKind::Xtream
+                                || fluxplay_providers::parse_xtream_get_php(&s.endpoint).is_some())
+                    })
+                    .cloned()
             })?;
         let id = series.id.clone();
         let for_url = current_url.to_string();
@@ -11658,7 +11779,10 @@ impl FluxPlay {
         let series = self.session.channel.as_ref().map(|c| c.kind) == Some(ContentKind::Series);
         if series {
             if let Some(ch) = self.session.channel.clone() {
-                let known = self.series_queue.iter().any(|(_, url)| url == &ch.stream_url);
+                let known = self
+                    .series_queue
+                    .iter()
+                    .any(|(_, url)| url == &ch.stream_url);
                 if !known {
                     let loading = if delta < 0 {
                         "Chargement de l'épisode précédent…"
@@ -11993,7 +12117,10 @@ impl FluxPlay {
         .spacing(10)
         .padding(Padding::new(16.0))
         .width(Fill);
-        iced::widget::scrollable(body).width(Fill).height(Fill).into()
+        iced::widget::scrollable(body)
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     fn needs_api_prompt(&self) -> bool {
@@ -12133,8 +12260,8 @@ impl FluxPlay {
             )
             .and_then(|u| self.images.get(&u))
         });
-        let active = !matches!(self.session.state, PlaybackState::Idle)
-            || self.session.channel.is_some();
+        let active =
+            !matches!(self.session.state, PlaybackState::Idle) || self.session.channel.is_some();
         let embedded_video = self.session.has_embedded_video();
         let surface_video = self.session.native.android_surface_present();
         let backend_label = self.session.backend_display_label();
@@ -12227,9 +12354,7 @@ impl FluxPlay {
                     4000
                 }
             });
-        if at.elapsed() >= std::time::Duration::from_millis(idle_ms)
-            && self.player_chrome_visible
-        {
+        if at.elapsed() >= std::time::Duration::from_millis(idle_ms) && self.player_chrome_visible {
             self.player_chrome_visible = false;
             // Stamp hide time so wake events right after hide are ignored (Wayland
             // enter/leave spam when the overlay tree changes).
@@ -12276,10 +12401,7 @@ impl FluxPlay {
         }
     }
 
-    fn filtered_categories(
-        &self,
-        kind: ContentKind,
-    ) -> Vec<&fluxplay_core::models::Category> {
+    fn filtered_categories(&self, kind: ContentKind) -> Vec<&fluxplay_core::models::Category> {
         let q = self.cat_filter.to_lowercase();
         let pref = self.settings.pref_lang.as_str();
         let only = self.settings.only_pref_lang && !pref.is_empty();
@@ -12291,7 +12413,9 @@ impl FluxPlay {
             .filter(|c| {
                 q.is_empty()
                     || c.name.to_lowercase().contains(&q)
-                    || crate::names::category_label(&c.name).to_lowercase().contains(&q)
+                    || crate::names::category_label(&c.name)
+                        .to_lowercase()
+                        .contains(&q)
                     || (crate::names::is_manga_category(&c.name)
                         && (crate::names::shelf_label(&c.name, false)
                             .to_lowercase()
@@ -12403,13 +12527,8 @@ impl FluxPlay {
         let row_h = browser::channel_row_height();
         // Same as films: the mosaic is a viewport overlay, so extra rows
         // would sit at the top and show the wrong channels.
-        let slice = browser::virtual_slice(
-            self.browse_scroll_y,
-            self.browse_view_h,
-            row_h,
-            n_rows,
-            0,
-        );
+        let slice =
+            browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, n_rows, 0);
 
         let mut mosaic = Column::new().spacing(0).width(Fill);
         let _paint_end = if total == 0 {
@@ -12468,7 +12587,10 @@ impl FluxPlay {
         let (heading, hint) = if guide {
             (
                 "Guide TV".to_string(),
-                format!("{catalog_total} chaînes · {} programmes", self.bundle.epg.len()),
+                format!(
+                    "{catalog_total} chaînes · {} programmes",
+                    self.bundle.epg.len()
+                ),
             )
         } else {
             (
@@ -12549,13 +12671,8 @@ impl FluxPlay {
         let row_h = browser::mosaic_row_height(tile_w);
         // Paint with no overscan: the mosaic is a viewport overlay, so extra
         // rows would sit at the top and show the wrong films.
-        let slice = browser::virtual_slice(
-            self.browse_scroll_y,
-            self.browse_view_h,
-            row_h,
-            n_rows,
-            0,
-        );
+        let slice =
+            browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, n_rows, 0);
 
         let mut mosaic = Column::new().spacing(0).width(Fill);
         let paint_end = if total == 0 {
@@ -12576,7 +12693,10 @@ impl FluxPlay {
                     if idx >= total {
                         break;
                     }
-                    let Some(v) = self.browse_index.get(idx).and_then(|i| self.bundle.vod.get(i))
+                    let Some(v) = self
+                        .browse_index
+                        .get(idx)
+                        .and_then(|i| self.bundle.vod.get(i))
                     else {
                         continue;
                     };
@@ -12592,8 +12712,7 @@ impl FluxPlay {
                         v.category_id.as_deref(),
                         &v.name,
                     );
-                    let thumb = crate::images::vod_poster_url(v)
-                        .and_then(|u| self.images.get(&u));
+                    let thumb = crate::images::vod_poster_url(v).and_then(|u| self.images.get(&u));
                     r = r.push(browser::mosaic_tile(
                         ti.title,
                         meta,
@@ -12752,13 +12871,12 @@ impl FluxPlay {
             dir: self.download_destination(&url),
             background: false,
         };
-        let (task, handle) = Task::run(
-            crate::downloads::run(req),
-            move |event| Message::DownloadEvent {
+        let (task, handle) = Task::run(crate::downloads::run(req), move |event| {
+            Message::DownloadEvent {
                 url: key.clone(),
                 event,
-            },
-        )
+            }
+        })
         .abortable();
         self.downloads.insert(
             url,
@@ -12842,7 +12960,12 @@ impl FluxPlay {
 
     /// Finished local copy of `url`, if any: library first, else a same-named
     /// file in the download folder (downloads made before the library).
-    fn downloaded_file(&mut self, url: &str, name: &str, kind: ContentKind) -> Option<std::path::PathBuf> {
+    fn downloaded_file(
+        &mut self,
+        url: &str,
+        name: &str,
+        kind: ContentKind,
+    ) -> Option<std::path::PathBuf> {
         if let Some((u, path)) = &self.prefetched {
             if u == url && path.is_file() {
                 return Some(path.clone());
@@ -12889,7 +13012,8 @@ impl FluxPlay {
         if let Some(path) = crate::downloads::find_by_name(&root, name) {
             return Some(path);
         }
-        if let Some(path) = crate::downloads::find_by_name(&crate::downloads::films_dir(&root), name)
+        if let Some(path) =
+            crate::downloads::find_by_name(&crate::downloads::films_dir(&root), name)
         {
             return Some(path);
         }
@@ -12964,7 +13088,12 @@ impl FluxPlay {
         if total > 0 && done == total {
             if let Some(path) = urls().find_map(|u| self.download_library.get(u)) {
                 return (
-                    if compact { "Téléchargée" } else { done_label }.into(),
+                    if compact {
+                        "Téléchargée"
+                    } else {
+                        done_label
+                    }
+                    .into(),
                     Message::RevealDownload(path.to_path_buf()),
                 );
             }
@@ -12993,13 +13122,23 @@ impl FluxPlay {
             });
         if let Some(path) = self.download_library.get(url) {
             return (
-                if compact { "Dossier" } else { "Ouvrir le dossier" }.into(),
+                if compact {
+                    "Dossier"
+                } else {
+                    "Ouvrir le dossier"
+                }
+                .into(),
                 Message::RevealDownload(path.to_path_buf()),
             );
         }
         match self.downloads.get(url) {
             Some(DownloadState::Queued { .. }) => (
-                if compact { "En attente" } else { "En attente · Annuler" }.into(),
+                if compact {
+                    "En attente"
+                } else {
+                    "En attente · Annuler"
+                }
+                .into(),
                 Message::CancelDownload(url.to_string()),
             ),
             Some(DownloadState::Running { done, total, .. }) => (
@@ -13007,12 +13146,22 @@ impl FluxPlay {
                 Message::CancelDownload(url.to_string()),
             ),
             Some(DownloadState::Done { path }) => (
-                if compact { "Dossier" } else { "Ouvrir le dossier" }.into(),
+                if compact {
+                    "Dossier"
+                } else {
+                    "Ouvrir le dossier"
+                }
+                .into(),
                 Message::RevealDownload(path.clone()),
             ),
             Some(DownloadState::Failed) => (
                 resume.unwrap_or_else(|| {
-                    if compact { "Réessayer" } else { "Réessayer le téléchargement" }.into()
+                    if compact {
+                        "Réessayer"
+                    } else {
+                        "Réessayer le téléchargement"
+                    }
+                    .into()
                 }),
                 Message::DownloadMedia {
                     name,
@@ -13109,7 +13258,11 @@ impl FluxPlay {
         let t = self.detail_text(
             &detail.name,
             detail.year.as_deref(),
-            if cats.is_empty() { None } else { Some(cats.as_str()) },
+            if cats.is_empty() {
+                None
+            } else {
+                Some(cats.as_str())
+            },
             detail.rating.as_deref(),
             detail.imdb_votes.as_deref(),
             detail.runtime.as_deref(),
@@ -13227,14 +13380,25 @@ impl FluxPlay {
 
     fn open_credit_names(&self) -> Vec<String> {
         let (actors, director, writer) = if let Some(d) = &self.series_detail {
-            (d.actors.as_deref(), d.director.as_deref(), d.writer.as_deref())
+            (
+                d.actors.as_deref(),
+                d.director.as_deref(),
+                d.writer.as_deref(),
+            )
         } else if let Some(d) = &self.vod_detail {
-            (d.actors.as_deref(), d.director.as_deref(), d.writer.as_deref())
+            (
+                d.actors.as_deref(),
+                d.director.as_deref(),
+                d.writer.as_deref(),
+            )
         } else {
             return Vec::new();
         };
         let mut names = split_credits(actors);
-        for extra in split_credits(director).into_iter().chain(split_credits(writer)) {
+        for extra in split_credits(director)
+            .into_iter()
+            .chain(split_credits(writer))
+        {
             if !names.iter().any(|n| n.eq_ignore_ascii_case(&extra)) {
                 names.push(extra);
             }
@@ -13305,9 +13469,17 @@ impl FluxPlay {
 
     fn credit_sections(&self, ui: UiTheme) -> Element<'_, Message> {
         let (actors, director, writer) = if let Some(d) = &self.series_detail {
-            (d.actors.as_deref(), d.director.as_deref(), d.writer.as_deref())
+            (
+                d.actors.as_deref(),
+                d.director.as_deref(),
+                d.writer.as_deref(),
+            )
         } else if let Some(d) = &self.vod_detail {
-            (d.actors.as_deref(), d.director.as_deref(), d.writer.as_deref())
+            (
+                d.actors.as_deref(),
+                d.director.as_deref(),
+                d.writer.as_deref(),
+            )
         } else {
             (None, None, None)
         };
@@ -13423,7 +13595,11 @@ impl FluxPlay {
         let t = self.detail_text(
             &detail.name,
             detail.year.as_deref(),
-            if cats.is_empty() { None } else { Some(cats.as_str()) },
+            if cats.is_empty() {
+                None
+            } else {
+                Some(cats.as_str())
+            },
             detail.rating.as_deref(),
             detail.imdb_votes.as_deref(),
             detail.runtime.as_deref(),
@@ -13497,8 +13673,8 @@ impl FluxPlay {
                         Some(p) => self.tr(&p).replace('\n', " "),
                         None => "Pas de résumé pour cet épisode.".into(),
                     };
-                    let series_age = crate::metadata::age_rating(t.rated.as_deref())
-                        .map(|age| age.label);
+                    let series_age =
+                        crate::metadata::age_rating(t.rated.as_deref()).map(|age| age.label);
                     let facts = browser::EpisodeFacts {
                         duration: crate::metadata::fmt_runtime(ep.runtime.as_deref()),
                         date: crate::metadata::fmt_airdate(ep.airdate.as_deref()),
@@ -13593,15 +13769,15 @@ impl FluxPlay {
                 .map(|s| s.episodes.len())
                 .sum::<usize>()
                 > 0)
-                .then(|| {
-                    (
-                        self.settings
-                            .episode_alerts
-                            .iter()
-                            .any(|a| a.series_id == detail.id),
-                        Message::ToggleEpisodeAlert,
-                    )
-                }),
+            .then(|| {
+                (
+                    self.settings
+                        .episode_alerts
+                        .iter()
+                        .any(|a| a.series_id == detail.id),
+                    Message::ToggleEpisodeAlert,
+                )
+            }),
             t.backdrop.as_deref(),
             t.trailer.as_deref(),
             t.keywords.as_deref(),
@@ -13625,13 +13801,8 @@ impl FluxPlay {
         let total = self.shown_count(catalog_total);
         let n_rows = total.div_ceil(cols);
         let row_h = browser::mosaic_row_height(tile_w);
-        let slice = browser::virtual_slice(
-            self.browse_scroll_y,
-            self.browse_view_h,
-            row_h,
-            n_rows,
-            0,
-        );
+        let slice =
+            browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, n_rows, 0);
 
         let mut mosaic = Column::new().spacing(0).width(Fill);
         let paint_end = if total == 0 {
@@ -13670,8 +13841,8 @@ impl FluxPlay {
                         s.category_id.as_deref(),
                         &s.name,
                     );
-                    let thumb = crate::images::series_cover_url(s)
-                        .and_then(|u| self.images.get(&u));
+                    let thumb =
+                        crate::images::series_cover_url(s).and_then(|u| self.images.get(&u));
                     r = r.push(browser::mosaic_tile(
                         ti.title,
                         meta,
@@ -13778,7 +13949,9 @@ impl FluxPlay {
                     .filter(|(_, c)| self.settings.is_favorite(&c.id, c.source_id))
                     .filter(|(_, c)| {
                         q.is_empty()
-                            || crate::names::display_channel(&c.name).to_lowercase().contains(&q)
+                            || crate::names::display_channel(&c.name)
+                                .to_lowercase()
+                                .contains(&q)
                     })
                     .map(|(i, _)| i)
                     .collect();
@@ -13845,7 +14018,10 @@ impl FluxPlay {
                     continue;
                 }
                 let meta = self.poster_caption(
-                    s.year.as_deref().filter(|y| !y.trim().is_empty()).or(ti.year.as_deref()),
+                    s.year
+                        .as_deref()
+                        .filter(|y| !y.trim().is_empty())
+                        .or(ti.year.as_deref()),
                     s.genre.as_deref(),
                     s.rated.as_deref(),
                     s.category_id.as_deref(),
@@ -13888,7 +14064,10 @@ impl FluxPlay {
                     continue;
                 }
                 let meta = self.poster_caption(
-                    v.year.as_deref().filter(|y| !y.trim().is_empty()).or(ti.year.as_deref()),
+                    v.year
+                        .as_deref()
+                        .filter(|y| !y.trim().is_empty())
+                        .or(ti.year.as_deref()),
                     v.genre.as_deref(),
                     v.rated.as_deref(),
                     v.category_id.as_deref(),
@@ -13932,7 +14111,8 @@ impl FluxPlay {
             browser::mosaic_row_height(tile_w)
         };
         let n_rows = if total == 0 { 0 } else { total.div_ceil(cols) };
-        let slice = browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, n_rows, 0);
+        let slice =
+            browser::virtual_slice(self.browse_scroll_y, self.browse_view_h, row_h, n_rows, 0);
         let mut mosaic = Column::new().spacing(0).width(Fill);
         if total == 0 {
             mosaic = mosaic.push(browser::empty_hint(ui, empty));
@@ -13946,7 +14126,9 @@ impl FluxPlay {
                         break;
                     }
                     if channels {
-                        let Some(ch) = channel_ix.get(idx).and_then(|i| self.bundle.channels.get(*i))
+                        let Some(ch) = channel_ix
+                            .get(idx)
+                            .and_then(|i| self.bundle.channels.get(*i))
                         else {
                             continue;
                         };
@@ -14855,11 +15037,7 @@ impl FluxPlay {
         ]
         .spacing(10)
         .width(Fill);
-        browser::pane(
-            ui,
-            Length::Fill,
-            browser::soft_scroll(ui, body),
-        )
+        browser::pane(ui, Length::Fill, browser::soft_scroll(ui, body))
     }
 
     fn view_sources(&self, ui: UiTheme) -> Element<'_, Message> {
@@ -14900,7 +15078,11 @@ impl FluxPlay {
                 ui,
             )
         };
-        let submit_label = if editing.is_some() { "Enregistrer" } else { "Ajouter" };
+        let submit_label = if editing.is_some() {
+            "Enregistrer"
+        } else {
+            "Ajouter"
+        };
         let cancel_edit: Element<'_, Message> = if editing.is_some() {
             pill_button(text("Annuler"), Message::CancelEditSource, ui, false)
         } else {
@@ -14984,7 +15166,12 @@ impl FluxPlay {
             ),
             row![
                 pill_button_primary(
-                    crate::icons::icon_label(crate::icons::Icon::Add, submit_label, 14.0, ui.on_surface()),
+                    crate::icons::icon_label(
+                        crate::icons::Icon::Add,
+                        submit_label,
+                        14.0,
+                        ui.on_surface()
+                    ),
                     Message::AddSource,
                     ui,
                 ),
@@ -15038,7 +15225,12 @@ impl FluxPlay {
         let mut list = Column::new().spacing(SPACE_SM).width(Fill);
         for s in &self.sources {
             let state = if s.enabled { "actif" } else { "désactivé" };
-            let mut meta = format!("{} · {} · {}", s.kind.label(), state, redact_endpoint(&s.endpoint));
+            let mut meta = format!(
+                "{} · {} · {}",
+                s.kind.label(),
+                state,
+                redact_endpoint(&s.endpoint)
+            );
             let extra = s.endpoints().len().saturating_sub(1);
             if extra > 0 {
                 meta.push_str(&format!(
@@ -15253,7 +15445,9 @@ fn is_shelf_bucket_word(w: &str) -> bool {
 }
 
 fn sanitize_sources(sources: &mut [MediaSource]) {
-    let has_xtream = sources.iter().any(|s| s.kind == SourceKind::Xtream && s.enabled);
+    let has_xtream = sources
+        .iter()
+        .any(|s| s.kind == SourceKind::Xtream && s.enabled);
     if has_xtream {
         for s in sources.iter_mut() {
             if matches!(
@@ -15288,7 +15482,8 @@ type BrowseRows = Vec<(usize, String, String, Option<String>, Option<Uuid>)>;
 /// every id-keyed lookup must prefer the exact pair when a source is known.
 fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        vod.iter().position(|v| v.id == id && v.source_id == Some(src))
+        vod.iter()
+            .position(|v| v.id == id && v.source_id == Some(src))
     } else {
         vod.iter().position(|v| v.id == id)
     }
@@ -15296,7 +15491,9 @@ fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
 
 fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        series.iter().position(|s| s.id == id && s.source_id == Some(src))
+        series
+            .iter()
+            .position(|s| s.id == id && s.source_id == Some(src))
     } else {
         series.iter().position(|s| s.id == id)
     }
@@ -15507,22 +15704,22 @@ fn build_browse_index_blocking(
                     for chunk in series_rows.chunks(DEFAULT_CHUNK) {
                         for (i, id, name, c, src) in chunk {
                             let cat_ok = cat
-                                    .map(|sel| {
-                                        selection_matches_shelf(
-                                            sel,
-                                            *src,
-                                            c.as_deref(),
-                                            name,
-                                            &adult_pool,
-                                            strip_adult,
-                                        )
-                                    })
-                                    .unwrap_or(true);
-                                // (source, id) identity: bare ids collide across panels.
-                                let hit = match src {
-                                    Some(s) => want.contains(&(*s, id.as_str())),
-                                    None => want_ids.contains(id.as_str()),
-                                };
+                                .map(|sel| {
+                                    selection_matches_shelf(
+                                        sel,
+                                        *src,
+                                        c.as_deref(),
+                                        name,
+                                        &adult_pool,
+                                        strip_adult,
+                                    )
+                                })
+                                .unwrap_or(true);
+                            // (source, id) identity: bare ids collide across panels.
+                            let hit = match src {
+                                Some(s) => want.contains(&(*s, id.as_str())),
+                                None => want_ids.contains(id.as_str()),
+                            };
                             if cat_ok
                                 && hit
                                 && lang
@@ -15636,7 +15833,11 @@ fn system_ui_lang() -> String {
     std::env::var("LANG")
         .ok()
         .and_then(|lang| {
-            let code = lang.split(['_', '.', '@']).next()?.trim().to_ascii_lowercase();
+            let code = lang
+                .split(['_', '.', '@'])
+                .next()?
+                .trim()
+                .to_ascii_lowercase();
             (!code.is_empty() && code != "c").then_some(code)
         })
         .unwrap_or_else(|| "en".into())
@@ -15666,7 +15867,8 @@ fn play_options_from(settings: &AppSettings) -> PlayOptions {
         preferred,
         // Enabled but not up yet: a refused proxy, never the clearnet.
         http_proxy: crate::wg_tunnel::player_proxy_url().or_else(|| {
-            settings.network
+            settings
+                .network
                 .wireguard_enabled
                 .then(|| "http://127.0.0.1:9".to_string())
         }),
@@ -15832,9 +16034,7 @@ fn bind_android_surface_for_play(
             AndroidPresentPref::Soft => {
                 vec![fluxplay_player::AndroidPresentMode::SoftRgba]
             }
-            AndroidPresentPref::Auto | AndroidPresentPref::Surface => {
-                caps.present_ladder()
-            }
+            AndroidPresentPref::Auto | AndroidPresentPref::Surface => caps.present_ladder(),
             AndroidPresentPref::GpuEgl => vec![
                 fluxplay_player::AndroidPresentMode::GpuEgl,
                 fluxplay_player::AndroidPresentMode::SurfaceEmbed,
@@ -15847,9 +16047,7 @@ fn bind_android_surface_for_play(
                 opts.android_surface_wid = None;
                 opts.android_surface_wh = None;
                 // Soft after a failed Surface attempt — warm under iced and promote later.
-                if missed_surface
-                    && !matches!(settings.android_present, AndroidPresentPref::Soft)
-                {
+                if missed_surface && !matches!(settings.android_present, AndroidPresentPref::Soft) {
                     crate::android_bridge::release_video_surface_wid();
                     crate::android_bridge::set_video_surface_z_on_top(false);
                     crate::android_bridge::set_video_surface_visible(true);
@@ -15942,9 +16140,7 @@ fn bind_android_surface_for_play(
             opts.android_surface_wh = None;
             crate::android_bridge::release_video_surface_wid();
             // Warm Surface under iced (z below) so Soft paints and we can promote soon.
-            if missed_surface
-                && !matches!(settings.android_present, AndroidPresentPref::Soft)
-            {
+            if missed_surface && !matches!(settings.android_present, AndroidPresentPref::Soft) {
                 crate::android_bridge::set_video_surface_z_on_top(false);
                 crate::android_bridge::set_video_surface_visible(true);
                 tracing::info!("android soft fallback — warming Surface under iced for upgrade");
@@ -16003,12 +16199,7 @@ impl LangCtx {
         crate::names::item_matches(crate::names::parse_channel(name).lang, cat, &self.pref)
     }
 
-    fn keeps_title(
-        &self,
-        name: &str,
-        category_id: Option<&str>,
-        source: Option<Uuid>,
-    ) -> bool {
+    fn keeps_title(&self, name: &str, category_id: Option<&str>, source: Option<Uuid>) -> bool {
         let cat = self.cat_lang(source, category_id);
         crate::names::item_matches(crate::names::parse_item_title(name).lang, cat, &self.pref)
     }
@@ -16167,9 +16358,11 @@ fn take_text(dst: &mut Option<String>, src: &Option<String>) {
 
 /// A French synopsis already on the page is kept when the portal answer is English.
 fn take_plot(dst: &mut Option<String>, src: &Option<String>) {
-    let Some(incoming) = src.as_deref().map(str::trim).filter(|s| {
-        !matches!(s.to_ascii_lowercase().as_str(), "" | "n/a" | "null" | "0")
-    }) else {
+    let Some(incoming) = src
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !matches!(s.to_ascii_lowercase().as_str(), "" | "n/a" | "null" | "0"))
+    else {
         return;
     };
     let have_fr = dst
@@ -16202,7 +16395,10 @@ fn merge_xtream_vod_fields(existing: &mut VodItem, item: &VodItem) {
     take_text(&mut existing.backdrop, &item.backdrop);
     take_text(&mut existing.trailer, &item.trailer);
     take_text(&mut existing.keywords, &item.keywords);
-    take_text(&mut existing.production_companies, &item.production_companies);
+    take_text(
+        &mut existing.production_companies,
+        &item.production_companies,
+    );
     take_text(&mut existing.collection, &item.collection);
 }
 
@@ -16226,7 +16422,10 @@ fn merge_xtream_series_fields(existing: &mut SeriesItem, item: &SeriesItem) {
     take_text(&mut existing.backdrop, &item.backdrop);
     take_text(&mut existing.trailer, &item.trailer);
     take_text(&mut existing.keywords, &item.keywords);
-    take_text(&mut existing.production_companies, &item.production_companies);
+    take_text(
+        &mut existing.production_companies,
+        &item.production_companies,
+    );
     take_text(&mut existing.collection, &item.collection);
 }
 
@@ -16387,7 +16586,11 @@ fn redact_endpoint(endpoint: &str) -> String {
         if let Some(host) = u.host_str() {
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
             let more = u.path().len() > 1 || u.query().is_some();
-            return format!("{}://{host}{port}{}", u.scheme(), if more { "/…" } else { "" });
+            return format!(
+                "{}://{host}{port}{}",
+                u.scheme(),
+                if more { "/…" } else { "" }
+            );
         }
     }
     if e.chars().count() > 64 {
@@ -16396,7 +16599,6 @@ fn redact_endpoint(endpoint: &str) -> String {
         e.to_string()
     }
 }
-
 
 fn take_queue_task(
     mut tasks: Vec<Task<Message>>,
@@ -16572,8 +16774,8 @@ fn queue_from_series(
         i
     } else {
         let shown = crate::names::display_title(&item.name);
-        let ep_title = episode_suffix(&item.name, playing)
-            .or_else(|| episode_suffix(&shown, playing))?;
+        let ep_title =
+            episode_suffix(&item.name, playing).or_else(|| episode_suffix(&shown, playing))?;
         queue.iter().position(|(name, _)| {
             name.rsplit_once(" — ")
                 .is_some_and(|(_, title)| title == ep_title)
@@ -16678,7 +16880,9 @@ fn ui_action_label(message: &Message) -> Option<&'static str> {
         | Message::MetaEnriched { .. } => {
             return None;
         }
-        Message::PlayerLayout { .. } | Message::PlayerLayoutDirty(_) | Message::WindowResized { .. } => {
+        Message::PlayerLayout { .. }
+        | Message::PlayerLayoutDirty(_)
+        | Message::WindowResized { .. } => {
             return None;
         }
         #[cfg(target_os = "android")]
@@ -16716,9 +16920,7 @@ fn ui_action_label(message: &Message) -> Option<&'static str> {
         Message::PlayerPointerActivity | Message::PlayerChromeTick => return None,
         Message::SelectAudio(_) => "lecteur.piste_audio",
         Message::SelectSubtitle(_) => "lecteur.sous_titres",
-        Message::SkipGeneric | Message::ToggleSkipCredits => {
-            "lecteur.generique"
-        }
+        Message::SkipGeneric | Message::ToggleSkipCredits => "lecteur.generique",
         Message::PlayerFullscreenCommit(..) | Message::PlayerScreenChanged(_) => {
             "lecteur.plein_ecran"
         }
@@ -17111,7 +17313,6 @@ fn chip(label: String, msg: Message, ui: UiTheme, active: bool) -> Element<'stat
     .into()
 }
 
-
 fn party_http(
     link: crate::party::ParsedLink,
     path: impl Fn(&crate::party::ParsedLink) -> String,
@@ -17182,7 +17383,12 @@ fn field<'a>(
         row![
             container(input).width(Fill),
             pill_button(
-                crate::icons::icon_label(crate::icons::Icon::Paste, "Coller", 13.0, ui.on_surface()),
+                crate::icons::icon_label(
+                    crate::icons::Icon::Paste,
+                    "Coller",
+                    13.0,
+                    ui.on_surface()
+                ),
                 Message::PasteInto(target),
                 ui,
                 false,
@@ -17195,13 +17401,10 @@ fn field<'a>(
     } else {
         input.into()
     };
-    column![
-        text(label).size(12).color(ui.ink_muted()),
-        input_row,
-    ]
-    .spacing(4)
-    .width(Fill)
-    .into()
+    column![text(label).size(12).color(ui.ink_muted()), input_row,]
+        .spacing(4)
+        .width(Fill)
+        .into()
 }
 
 static PLAYER_PTR_WIN: std::sync::Mutex<Option<window::Id>> = std::sync::Mutex::new(None);
@@ -17232,11 +17435,7 @@ fn map_player_pointer(event: Event, _status: event::Status, id: window::Id) -> O
     Some(Message::PlayerPointerActivity)
 }
 
-fn map_player_hotkeys(
-    event: Event,
-    status: event::Status,
-    id: window::Id,
-) -> Option<Message> {
+fn map_player_hotkeys(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
     if status == event::Status::Captured {
         return None;
     }
@@ -17256,9 +17455,9 @@ fn map_player_hotkeys(
         Key::Named(Named::ArrowRight) => PlayerHotkey::SeekFwd,
         Key::Named(Named::ArrowUp) => PlayerHotkey::VolumeUp,
         Key::Named(Named::ArrowDown) => PlayerHotkey::VolumeDown,
-        Key::Named(Named::Escape)
-        | Key::Named(Named::GoBack)
-        | Key::Named(Named::BrowserBack) => PlayerHotkey::Escape,
+        Key::Named(Named::Escape) | Key::Named(Named::GoBack) | Key::Named(Named::BrowserBack) => {
+            PlayerHotkey::Escape
+        }
         Key::Named(Named::MediaStop) => PlayerHotkey::Stop,
         Key::Character(c) => match c.as_str() {
             "m" | "M" => PlayerHotkey::Mute,
@@ -17278,11 +17477,7 @@ fn map_player_hotkeys(
 }
 
 #[cfg(target_os = "android")]
-fn map_android_back(
-    event: Event,
-    status: event::Status,
-    _id: window::Id,
-) -> Option<Message> {
+fn map_android_back(event: Event, status: event::Status, _id: window::Id) -> Option<Message> {
     if status == event::Status::Captured {
         return None;
     }
@@ -17374,7 +17569,6 @@ fn android_sync_size(id: window::Id) -> Task<Message> {
     window::size(id).map(move |size| Message::WindowResized { id, size })
 }
 
-
 /// Display name for a source added without one: the server host (`www.` dropped),
 /// the playlist file name, or the account name — else "Source N".
 fn default_source_name(endpoint: &str, user: &str, n: usize) -> String {
@@ -17404,14 +17598,24 @@ mod tests {
     #[test]
     fn source_name_defaults_from_endpoint() {
         assert_eq!(
-            default_source_name("http://www.example.tv:8080/get.php?username=a&password=b", "", 1),
+            default_source_name(
+                "http://www.example.tv:8080/get.php?username=a&password=b",
+                "",
+                1
+            ),
             "example.tv"
         );
         assert_eq!(default_source_name("/home/me/france.m3u", "", 2), "france");
         #[cfg(windows)]
-        assert_eq!(default_source_name(r"C:\Playlists\france.m3u", "", 2), "france");
+        assert_eq!(
+            default_source_name(r"C:\Playlists\france.m3u", "", 2),
+            "france"
+        );
         // Pasted playlist body: no host, no file name.
-        assert_eq!(default_source_name("#EXTM3U\n#EXTINF:-1,x\nhttp://a/b", "", 3), "Source 3");
+        assert_eq!(
+            default_source_name("#EXTM3U\n#EXTINF:-1,x\nhttp://a/b", "", 3),
+            "Source 3"
+        );
         assert_eq!(default_source_name("not a url", "bob", 4), "bob");
         assert_eq!(default_source_name("not a url", " ", 5), "Source 5");
     }
@@ -17439,7 +17643,10 @@ mod tests {
         let (queue, idx) = super::queue_from_series(&item, "http://s1e2", "Show — Fin").unwrap();
         assert_eq!(idx, 1);
         assert_eq!(
-            queue.iter().map(|(_, url)| url.as_str()).collect::<Vec<_>>(),
+            queue
+                .iter()
+                .map(|(_, url)| url.as_str())
+                .collect::<Vec<_>>(),
             vec!["http://s1e1", "http://s1e2", "http://s2e1", "http://s2e2"]
         );
     }
@@ -17467,8 +17674,8 @@ mod tests {
 
     #[test]
     fn series_history_is_one_row_and_resume_follows_progress() {
-        use fluxplay_core::models::{series_history_key, AppSettings, ContentKind, RecentChannel};
         use chrono::Utc;
+        use fluxplay_core::models::{series_history_key, AppSettings, ContentKind, RecentChannel};
         let mut settings = AppSettings::default();
         settings.push_series_recent("1", "Show", "http://s1e1", None, Some("S01E01".into()));
         settings.push_series_recent("1", "Show", "http://s1e2", None, Some("S01E02".into()));
@@ -17490,7 +17697,10 @@ mod tests {
         );
         settings.fold_series_history();
         assert_eq!(settings.recent.len(), 1);
-        assert_eq!(series_history_key("Show — Debut"), series_history_key("Show"));
+        assert_eq!(
+            series_history_key("Show — Debut"),
+            series_history_key("Show")
+        );
 
         let item = show();
         settings.watch.push(fluxplay_core::models::WatchPoint {

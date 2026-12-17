@@ -138,9 +138,7 @@ impl Icon {
             Self::Playlist => include_bytes!("../assets/icons/png/playlist_play.png"),
             Self::SkipPrevious => include_bytes!("../assets/icons/png/skip_previous.png"),
             Self::SkipNext => include_bytes!("../assets/icons/png/skip_next.png"),
-            Self::ChevronLeft | Self::ChevronRight | Self::ExpandMore | Self::Bell => {
-                return None
-            }
+            Self::ChevronLeft | Self::ChevronRight | Self::ExpandMore | Self::Bell => return None,
         })
     }
 
@@ -293,9 +291,7 @@ pub fn icon<'a>(kind: Icon, size: f32, color: Color) -> Element<'a, Message> {
         Svg::new(kind.handle())
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))
-            .style(move |_theme, _status| svg::Style {
-                color: Some(color),
-            })
+            .style(move |_theme, _status| svg::Style { color: Some(color) })
             .into()
     }
 }

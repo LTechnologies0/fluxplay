@@ -93,8 +93,7 @@ pub async fn fetch_playlist_body(endpoint: &str, source: &MediaSource) -> Result
                     last_err = "corps vide".into();
                     continue;
                 }
-                if !body.contains("#EXTM3U") && !body.contains("#EXTINF") && !body.contains("://")
-                {
+                if !body.contains("#EXTM3U") && !body.contains("#EXTINF") && !body.contains("://") {
                     warn!(%ua, attempt = i + 1, "playlist body not M3U-like — trying next UA");
                     last_err = "réponse non-M3U".into();
                     continue;

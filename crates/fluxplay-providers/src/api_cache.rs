@@ -44,13 +44,10 @@ where
 {
     let _prof = Stopwatch::start("portal_limit");
     trace!("acquiring portal semaphore");
-    let _permit = portal_sem()
-        .acquire()
-        .await
-        .map_err(|_| {
-            error!("portal semaphore closed");
-            ProviderError::Message("portal semaphore closed".into())
-        })?;
+    let _permit = portal_sem().acquire().await.map_err(|_| {
+        error!("portal semaphore closed");
+        ProviderError::Message("portal semaphore closed".into())
+    })?;
     trace!("portal semaphore acquired");
     f().await
 }
@@ -201,8 +198,7 @@ pub async fn put(key: &str, value: &Value) {
 }
 
 /// After HTTP 429, keep the portal quiet so the next call does not extend the ban.
-static PORTAL_QUIET_UNTIL_MS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static PORTAL_QUIET_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -236,7 +232,10 @@ pub fn portal_quiet_remaining() -> Duration {
 pub async fn wait_portal_quiet() {
     let wait = portal_quiet_remaining();
     if !wait.is_zero() {
-        debug!(wait_ms = wait.as_millis() as u64, "waiting out portal backoff");
+        debug!(
+            wait_ms = wait.as_millis() as u64,
+            "waiting out portal backoff"
+        );
         tokio::time::sleep(wait).await;
     }
 }

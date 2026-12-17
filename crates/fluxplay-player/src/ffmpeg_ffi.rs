@@ -141,6 +141,12 @@ pub struct LibFfmpeg {
     gpu_slots: std::sync::Mutex<Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
+impl std::fmt::Debug for LibFfmpeg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LibFfmpeg({:p})", self.ptr)
+    }
+}
+
 unsafe impl Send for LibFfmpeg {}
 unsafe impl Sync for LibFfmpeg {}
 
@@ -275,7 +281,9 @@ impl LibFfmpeg {
             )
         };
         if ok == 1 && got_w >= 2 && got_h >= 2 {
-            let n = (got_w as usize).saturating_mul(got_h as usize).saturating_mul(4);
+            let n = (got_w as usize)
+                .saturating_mul(got_h as usize)
+                .saturating_mul(4);
             slot.truncate(n);
             let out = std::mem::replace(&mut *slot, Vec::with_capacity(need));
             Some((got_w as u32, got_h as u32, out))
@@ -340,7 +348,11 @@ impl LibFfmpeg {
             return None;
         }
         let gpu = info.kind == FLUX_FRAME_GPU;
-        let need = if gpu { 0 } else { usize::try_from(info.bytes).ok()? };
+        let need = if gpu {
+            0
+        } else {
+            usize::try_from(info.bytes).ok()?
+        };
         if buf.len() < need {
             buf.resize(need, 0);
         }
@@ -425,7 +437,13 @@ impl LibFfmpeg {
         let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
         let (mut gw, mut gh) = (0, 0);
         let ok = unsafe {
-            flux_ffmpeg_gpu_snapshot(self.ptr, out.as_mut_ptr(), out.len() as u64, &mut gw, &mut gh)
+            flux_ffmpeg_gpu_snapshot(
+                self.ptr,
+                out.as_mut_ptr(),
+                out.len() as u64,
+                &mut gw,
+                &mut gh,
+            )
         } == 1;
         if !ok || gw < 2 || gh < 2 {
             return None;
@@ -433,7 +451,6 @@ impl LibFfmpeg {
         out.truncate((gw as usize) * (gh as usize) * 4);
         Some((gw as u32, gh as u32, out))
     }
-
 }
 
 impl Drop for LibFfmpeg {

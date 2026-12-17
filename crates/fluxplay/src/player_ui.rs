@@ -1,16 +1,16 @@
 //! Dedicated video player — full-bleed stage + mpvEx-inspired overlay chrome.
 
-use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, slider, stack, text, text_input,
-    Row, Space,
-};
-use iced::widget::image::Handle;
-use iced::{
-    Alignment, Background, Border, Color, Element, Fill, Length, Padding, Theme,
-};
 use fluxplay_core::models::VideoQualityPref;
 use fluxplay_player::{BackendCaps, PlaybackState, StreamSession};
+use iced::widget::image::Handle;
+use iced::widget::{
+    button, column, container, mouse_area, row, scrollable, slider, stack, text, text_input, Row,
+    Space,
+};
+use iced::{Alignment, Background, Border, Color, Element, Fill, Length, Padding, Theme};
 
+use crate::app::{Message, PasteTarget};
+use crate::icons::{self, Icon};
 use crate::theme::{
     elevation_shadow, stage_black, UiTheme, LOADING_SIZE, RADIUS_EXTRA_LARGE, RADIUS_FULL,
     RADIUS_LG, SLIDER_S_HEIGHT, SPACE_MD, SPACE_SM, SPACE_XS, TYPE_LABEL_L, TYPE_LABEL_M,
@@ -18,8 +18,6 @@ use crate::theme::{
 };
 #[cfg(target_os = "android")]
 use crate::theme::{SPACE_XXS, TOOLBAR_OUTER_PAD};
-use crate::app::{Message, PasteTarget};
-use crate::icons::{self, Icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlayerPanel {
@@ -135,7 +133,12 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
         )
         .width(Fill)
         .style(move |_t: &Theme| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.62 * alpha))),
+            background: Some(Background::Color(Color::from_rgba(
+                0.0,
+                0.0,
+                0.0,
+                0.62 * alpha,
+            ))),
             text_color: Some(ui.inverse_on_surface()),
             ..Default::default()
         });
@@ -147,66 +150,65 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
             PlayerPanel::Goto => goto_sheet(p.ui, p.goto_draft),
             PlayerPanel::Remote => remote_sheet(&p),
         };
-        let middle: Element<'_, Message> = if p.panel == PlayerPanel::More
-            || p.panel == PlayerPanel::Remote
-        {
-            // Compact card above the dock. The rest of the picture stays visible
-            // and a click there closes the menu.
-            stack![
-                mouse_area(
-                    container(Space::new().width(Fill).height(Fill))
-                        .width(Fill)
-                        .height(Fill),
-                )
-                .on_press(Message::PlayerPanel(PlayerPanel::None)),
-                column![
-                    Space::new().height(Fill),
-                    {
-                        let anchored = if p.panel == PlayerPanel::Remote {
-                            row![sheet, Space::new().width(Fill)]
-                        } else {
-                            row![Space::new().width(Fill), sheet]
-                        };
-                        anchored
-                    }
-                    .padding(Padding {
-                        top: 0.0,
-                        right: 18.0 + p.safe.right,
-                        bottom: 8.0,
-                        left: 18.0 + p.safe.left,
-                    })
-                    .width(Fill),
-                ]
-                .width(Fill)
-                .height(Fill),
-            ]
-            .width(Fill)
-            .height(Fill)
-            .into()
-        } else if p.panel != PlayerPanel::None {
-            // Scrim fills space above the sheet; sheet sits at the bottom of this band.
-            stack![
-                container(Space::new().width(Fill).height(Fill))
-                    .width(Fill)
-                    .height(Fill)
-                    .style(move |_t: &Theme| {
-                        let mut bg = p.ui.scrim();
-                        bg.a *= alpha;
-                        container::Style {
-                            background: Some(Background::Color(bg)),
-                            ..Default::default()
+        let middle: Element<'_, Message> =
+            if p.panel == PlayerPanel::More || p.panel == PlayerPanel::Remote {
+                // Compact card above the dock. The rest of the picture stays visible
+                // and a click there closes the menu.
+                stack![
+                    mouse_area(
+                        container(Space::new().width(Fill).height(Fill))
+                            .width(Fill)
+                            .height(Fill),
+                    )
+                    .on_press(Message::PlayerPanel(PlayerPanel::None)),
+                    column![
+                        Space::new().height(Fill),
+                        {
+                            let anchored = if p.panel == PlayerPanel::Remote {
+                                row![sheet, Space::new().width(Fill)]
+                            } else {
+                                row![Space::new().width(Fill), sheet]
+                            };
+                            anchored
                         }
-                    }),
-                column![Space::new().height(Fill), sheet]
+                        .padding(Padding {
+                            top: 0.0,
+                            right: 18.0 + p.safe.right,
+                            bottom: 8.0,
+                            left: 18.0 + p.safe.left,
+                        })
+                        .width(Fill),
+                    ]
                     .width(Fill)
                     .height(Fill),
-            ]
-            .width(Fill)
-            .height(Fill)
-            .into()
-        } else {
-            Space::new().width(Fill).height(Fill).into()
-        };
+                ]
+                .width(Fill)
+                .height(Fill)
+                .into()
+            } else if p.panel != PlayerPanel::None {
+                // Scrim fills space above the sheet; sheet sits at the bottom of this band.
+                stack![
+                    container(Space::new().width(Fill).height(Fill))
+                        .width(Fill)
+                        .height(Fill)
+                        .style(move |_t: &Theme| {
+                            let mut bg = p.ui.scrim();
+                            bg.a *= alpha;
+                            container::Style {
+                                background: Some(Background::Color(bg)),
+                                ..Default::default()
+                            }
+                        }),
+                    column![Space::new().height(Fill), sheet]
+                        .width(Fill)
+                        .height(Fill),
+                ]
+                .width(Fill)
+                .height(Fill)
+                .into()
+            } else {
+                Space::new().width(Fill).height(Fill).into()
+            };
         let dock = control_dock(&p, alpha);
         container(
             column![top, middle, dock]
@@ -227,15 +229,11 @@ pub fn player_window(p: PlayerChrome<'_>) -> Element<'_, Message> {
             .into()
     };
 
-    let picture = mouse_area(
-        stack![stage, overlay]
-            .width(Fill)
-            .height(Fill),
-    )
-    // Movement is watched on the player window (throttled). A click still wakes
-    // the bar, and a double-click toggles fullscreen. Dock buttons capture the press.
-    .on_press(Message::PlayerStageClick)
-    .on_double_click(Message::ToggleFullscreen);
+    let picture = mouse_area(stack![stage, overlay].width(Fill).height(Fill))
+        // Movement is watched on the player window (throttled). A click still wakes
+        // the bar, and a double-click toggles fullscreen. Dock buttons capture the press.
+        .on_press(Message::PlayerStageClick)
+        .on_double_click(Message::ToggleFullscreen);
 
     // Above the video and the bar. The old slot sat in a column that collapsed,
     // so the control was detected in the log and never drawn.
@@ -327,7 +325,12 @@ fn exit_dialog(ui: UiTheme) -> Element<'static, Message> {
 
 /// Bottom-right pill, drawn above the video. Sits clear of the dock while
 /// the bar is open, and stays on screen after the bar hides.
-fn skip_pill<'a>(label: &'static str, chrome_visible: bool, safe: Padding, ui: UiTheme) -> Element<'a, Message> {
+fn skip_pill<'a>(
+    label: &'static str,
+    chrome_visible: bool,
+    safe: Padding,
+    ui: UiTheme,
+) -> Element<'a, Message> {
     let skip = button(text(label).size(16).color(ui.inverse_on_surface()))
         .on_press(Message::SkipGeneric)
         .padding(Padding {
@@ -372,9 +375,11 @@ fn rebuffer_badge<'a>(ui: UiTheme, session: &StreamSession) -> Element<'a, Messa
     else {
         return Space::new().width(Fill).height(Fill).into();
     };
-    let mut body = column![text(format!("Mise en mémoire tampon… {} %", b.fill_percent()))
-        .size(TYPE_LABEL_L)
-        .color(ui.on_primary_container())]
+    let mut body = column![
+        text(format!("Mise en mémoire tampon… {} %", b.fill_percent()))
+            .size(TYPE_LABEL_L)
+            .color(ui.on_primary_container())
+    ]
     .spacing(SPACE_XS)
     .align_x(Alignment::Center);
     if b.link_too_slow() {
@@ -458,16 +463,20 @@ fn waiting_stage<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
             .width(Fill)
             .height(Fill)
             .content_fit(iced::ContentFit::Contain),
-        container(text("Chargement vidéo…").size(TYPE_LABEL_L).color(ui.inverse_on_surface()))
-            .width(Fill)
-            .height(Fill)
-            .align_y(Alignment::End)
-            .padding(Padding {
-                top: 0.0,
-                right: 20.0,
-                bottom: 28.0,
-                left: 20.0,
-            }),
+        container(
+            text("Chargement vidéo…")
+                .size(TYPE_LABEL_L)
+                .color(ui.inverse_on_surface())
+        )
+        .width(Fill)
+        .height(Fill)
+        .align_y(Alignment::End)
+        .padding(Padding {
+            top: 0.0,
+            right: 20.0,
+            bottom: 28.0,
+            left: 20.0,
+        }),
     ]
     .width(Fill)
     .height(Fill)
@@ -531,7 +540,10 @@ fn stage_panel<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
         } else {
             waiting_stage(p)
         };
-        stack![gpu_stage_view(), top].width(Fill).height(Fill).into()
+        stack![gpu_stage_view(), top]
+            .width(Fill)
+            .height(Fill)
+            .into()
     } else if let Some(frame) = p.video {
         // Same tree with or without the badge: no image relayout when buffering toggles.
         stack![soft_image(frame), rebuffer_badge(ui, session)]
@@ -618,6 +630,7 @@ fn stage_panel<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
 }
 
 /// Background color for the floating control dock, derived from the theme.
+#[allow(dead_code)]
 fn dock_fill(ui: UiTheme, alpha: f32) -> Color {
     // Dark scrim over the video, themed via the inverse surface; alpha scales
     // with chrome visibility so the dock fades out gracefully.
@@ -639,7 +652,11 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
     let play_glyph = if paused { Icon::Play } else { Icon::Pause };
     let _can_seek = active && !live && p.caps.seek_abs;
     let can_seek_rel = active && !live && p.caps.seek_rel;
-    let mute_glyph = if s.muted { Icon::VolumeOff } else { Icon::VolumeUp };
+    let mute_glyph = if s.muted {
+        Icon::VolumeOff
+    } else {
+        Icon::VolumeUp
+    };
     let progress = p.seek_drag.unwrap_or_else(|| s.progress_ratio());
     let time_label = s.elapsed_label();
     let vol = s.volume;
@@ -701,25 +718,25 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
         };
         row![
             dock_time(&pos_l, true),
-            slider(0.0..=1.0, progress as f32, |v| Message::SeekPercent(v as f64))
-                .on_release(Message::SeekReleased)
-                .step(0.001_f32)
-                .width(Fill)
-                .height(20.0)
-                .style(move |theme: &Theme, status| {
-                    let mut st = slider::default(theme, status);
-                    st.rail.backgrounds.0 =
-                        Background::Color(Color::from_rgba(0.96, 0.97, 0.98, 0.95));
-                    st.rail.backgrounds.1 =
-                        Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.22));
-                    st.rail.width = 4.0;
-                    st.rail.border.radius = 4.0.into();
-                    st.handle.background = Background::Color(Color::from_rgb8(0xF4, 0xF5, 0xF7));
-                    st.handle.border_color = Color::TRANSPARENT;
-                    st.handle.border_width = 0.0;
-                    st.handle.shape = slider::HandleShape::Circle { radius: 6.0 };
-                    st
-                }),
+            slider(0.0..=1.0, progress as f32, |v| Message::SeekPercent(
+                v as f64
+            ))
+            .on_release(Message::SeekReleased)
+            .step(0.001_f32)
+            .width(Fill)
+            .height(20.0)
+            .style(move |theme: &Theme, status| {
+                let mut st = slider::default(theme, status);
+                st.rail.backgrounds.0 = Background::Color(Color::from_rgba(0.96, 0.97, 0.98, 0.95));
+                st.rail.backgrounds.1 = Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.22));
+                st.rail.width = 4.0;
+                st.rail.border.radius = 4.0.into();
+                st.handle.background = Background::Color(Color::from_rgb8(0xF4, 0xF5, 0xF7));
+                st.handle.border_color = Color::TRANSPARENT;
+                st.handle.border_width = 0.0;
+                st.handle.shape = slider::HandleShape::Circle { radius: 6.0 };
+                st
+            }),
             dock_time(&dur_l, false),
         ]
         .spacing(8)
@@ -737,9 +754,21 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
     // Transport: −10 | play | +10. Phone dock only; desktop uses the YouTube row.
     #[cfg(target_os = "android")]
     let transport = row![
-        toolbar_svg(ui, Icon::Replay10, Message::SeekRel(-10), can_seek_rel, false),
+        toolbar_svg(
+            ui,
+            Icon::Replay10,
+            Message::SeekRel(-10),
+            can_seek_rel,
+            false
+        ),
         play_fab(ui, play_glyph, Message::TogglePause, pause_enabled),
-        toolbar_svg(ui, Icon::Forward10, Message::SeekRel(10), can_seek_rel, false),
+        toolbar_svg(
+            ui,
+            Icon::Forward10,
+            Message::SeekRel(10),
+            can_seek_rel,
+            false
+        ),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
@@ -760,7 +789,8 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
 
         let vol_slider: Element<'a, Message> = if vol_enabled {
             container(
-                slider(0.0..=1.0, vol, Message::VolumeChanged).on_release(Message::VolumeReleased)
+                slider(0.0..=1.0, vol, Message::VolumeChanged)
+                    .on_release(Message::VolumeReleased)
                     .step(0.01_f32)
                     .height(32.0)
                     .style(move |theme, status| dock_slider_style(ui, theme, status)),
@@ -785,7 +815,13 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
                 true,
                 p.panel == PlayerPanel::More,
             ),
-            toolbar_svg(ui, Icon::Fullscreen, Message::ToggleFullscreen, true, p.fullscreen),
+            toolbar_svg(
+                ui,
+                Icon::Fullscreen,
+                Message::ToggleFullscreen,
+                true,
+                p.fullscreen
+            ),
             toolbar_svg(ui, Icon::Close, Message::ClosePlayerWindow, true, false),
         ]
         .spacing(SPACE_XS)
@@ -812,17 +848,15 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
         )
         .width(Fill)
         .height(Length::Shrink)
-        .style(move |_t: &Theme| {
-            container::Style {
-                background: Some(Background::Color(dock_fill(ui, alpha))),
-                border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
-                    width: 1.0,
-                    radius: 16.0.into(),
-                },
-                shadow: Default::default(),
-                ..Default::default()
-            }
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Color(dock_fill(ui, alpha))),
+            border: Border {
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                width: 1.0,
+                radius: 16.0.into(),
+            },
+            shadow: Default::default(),
+            ..Default::default()
         });
 
         return container(floating)
@@ -887,9 +921,21 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
     #[cfg(not(target_os = "android"))]
     let center_cluster = row![
         toolbar_svg(ui, Icon::SkipPrevious, Message::PlaylistPrev, true, false),
-        toolbar_svg(ui, Icon::Replay10, Message::SeekRel(-10), can_seek_rel, false),
+        toolbar_svg(
+            ui,
+            Icon::Replay10,
+            Message::SeekRel(-10),
+            can_seek_rel,
+            false
+        ),
         yt_glyph(play_glyph, Message::TogglePause, pause_enabled, p.ui),
-        toolbar_svg(ui, Icon::Forward10, Message::SeekRel(10), can_seek_rel, false),
+        toolbar_svg(
+            ui,
+            Icon::Forward10,
+            Message::SeekRel(10),
+            can_seek_rel,
+            false
+        ),
         toolbar_svg(ui, Icon::SkipNext, Message::PlaylistNext, true, false),
     ]
     .spacing(SPACE_SM)
@@ -961,7 +1007,12 @@ fn control_dock<'a>(p: &PlayerChrome<'a>, chrome_alpha: f32) -> Element<'a, Mess
     .width(Fill)
     .height(Length::Shrink)
     .style(move |_t: &Theme| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.72 * alpha))),
+        background: Some(Background::Color(Color::from_rgba(
+            0.0,
+            0.0,
+            0.0,
+            0.72 * alpha,
+        ))),
         border: Border {
             radius: 0.0.into(),
             ..Default::default()
@@ -1337,15 +1388,32 @@ fn advanced_sheet<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
         row![
             text("Paramètres image & audio").size(16).color(ui.ink()),
             Space::new().width(Fill),
-            dock_btn(ui, "← Options", Message::PlayerPanel(PlayerPanel::More), true, false),
-            dock_btn(ui, "Fermer", Message::PlayerPanel(PlayerPanel::None), true, false),
+            dock_btn(
+                ui,
+                "← Options",
+                Message::PlayerPanel(PlayerPanel::More),
+                true,
+                false
+            ),
+            dock_btn(
+                ui,
+                "Fermer",
+                Message::PlayerPanel(PlayerPanel::None),
+                true,
+                false
+            ),
         ]
         .spacing(SPACE_SM)
         .align_y(Alignment::Center),
         hdr("Image — format, désentrelacement, upscaling"),
         chip_row(vec![
             chip_btn(ui, s.aspect.label(), Message::CycleAspect, active),
-            chip_btn(ui, s.deinterlace.label(), Message::ToggleDeinterlace, active),
+            chip_btn(
+                ui,
+                s.deinterlace.label(),
+                Message::ToggleDeinterlace,
+                active
+            ),
             chip_btn(ui, s.upscale.label(), Message::CycleUpscale, active),
             chip_btn(
                 ui,
@@ -1354,14 +1422,29 @@ fn advanced_sheet<'a>(p: &PlayerChrome<'a>) -> Element<'a, Message> {
                 active,
             ),
             chip_btn(ui, "Zoom −", Message::NudgeZoom(-0.1), active),
-            chip_btn(ui, &format!("Zoom {:+.2}", s.zoom), Message::NudgeZoom(0.1), active),
+            chip_btn(
+                ui,
+                &format!("Zoom {:+.2}", s.zoom),
+                Message::NudgeZoom(0.1),
+                active
+            ),
             chip_btn(ui, "Zoom +", Message::NudgeZoom(0.1), active),
             chip_btn(ui, night, Message::ToggleNightVf, active),
         ]),
         hdr("Synchronisation sous-titres / audio"),
         chip_row(vec![
-            chip_btn(ui, "Point A (boucle)", Message::MarkAbA, active && !s.is_live()),
-            chip_btn(ui, "Point B (boucle)", Message::MarkAbB, active && !s.is_live()),
+            chip_btn(
+                ui,
+                "Point A (boucle)",
+                Message::MarkAbA,
+                active && !s.is_live()
+            ),
+            chip_btn(
+                ui,
+                "Point B (boucle)",
+                Message::MarkAbB,
+                active && !s.is_live()
+            ),
             chip_btn(ui, &ab, Message::ClearAbLoop, active),
             chip_btn(
                 ui,
@@ -1466,10 +1549,7 @@ fn chip_row(chips: Vec<Element<'_, Message>>) -> Element<'_, Message> {
         .into()
 }
 
-fn sheet_scroll<'a>(
-    ui: UiTheme,
-    body: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
+fn sheet_scroll<'a>(ui: UiTheme, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(
         scrollable(body)
             .direction(scrollable::Direction::Vertical(
@@ -1553,7 +1633,11 @@ fn choice_chip(
     let (bg, ink, border) = if selected {
         (ui.accent(), ui.on_primary(), ui.accent())
     } else {
-        (ui.surface_container_highest(), ui.ink(), ui.outline_variant())
+        (
+            ui.surface_container_highest(),
+            ui.ink(),
+            ui.outline_variant(),
+        )
     };
     let body = container(text(label).size(13).color(ink))
         .padding(Padding::from([7, 12]))
@@ -1573,12 +1657,7 @@ fn choice_chip(
     }
 }
 
-fn chip_btn(
-    ui: UiTheme,
-    label: &str,
-    msg: Message,
-    enabled: bool,
-) -> Element<'static, Message> {
+fn chip_btn(ui: UiTheme, label: &str, msg: Message, enabled: bool) -> Element<'static, Message> {
     let label = label.to_string();
     let body = container(text(label).size(12).color(ui.ink()))
         .padding(Padding::from([8, 12]))

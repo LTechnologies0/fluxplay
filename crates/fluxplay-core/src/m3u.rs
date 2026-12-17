@@ -4,7 +4,7 @@ use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::models::{Category, CatchupInfo, Channel, ContentKind, PlaylistBundle};
+use crate::models::{CatchupInfo, Category, Channel, ContentKind, PlaylistBundle};
 use crate::protocol::StreamScheme;
 use crate::Stopwatch;
 
@@ -13,7 +13,11 @@ pub fn parse_m3u(body: &str, source_id: Option<Uuid>) -> Result<PlaylistBundle> 
     let _prof = Stopwatch::start("parse_m3u");
     let text = body.strip_prefix('\u{feff}').unwrap_or(body);
     debug!(bytes = text.len(), ?source_id, "parse_m3u start");
-    if !text.lines().next().map(|l| l.trim_start().starts_with("#EXTM3U")).unwrap_or(false)
+    if !text
+        .lines()
+        .next()
+        .map(|l| l.trim_start().starts_with("#EXTM3U"))
+        .unwrap_or(false)
         && !text.contains("#EXTINF")
     {
         // Allow bare URL lists used by some IPTV exporters.
@@ -78,7 +82,11 @@ pub fn parse_m3u(body: &str, source_id: Option<Uuid>) -> Result<PlaylistBundle> 
             .unwrap_or_else(|| format!("ch-{}", channels.len() + 1));
         let dup = seen_ids.entry(base_id.clone()).or_insert(0);
         *dup += 1;
-        let id = if *dup == 1 { base_id } else { format!("{base_id}#{dup}") };
+        let id = if *dup == 1 {
+            base_id
+        } else {
+            format!("{base_id}#{dup}")
+        };
 
         // A catchup tag line belongs to the entry it precedes, never to the next one.
         let tag = catchup.take();
@@ -92,7 +100,9 @@ pub fn parse_m3u(body: &str, source_id: Option<Uuid>) -> Result<PlaylistBundle> 
 
         channels.push(Channel {
             id,
-            name: meta.name.unwrap_or_else(|| format!("Channel {}", channels.len() + 1)),
+            name: meta
+                .name
+                .unwrap_or_else(|| format!("Channel {}", channels.len() + 1)),
             stream_url: url,
             logo: meta.tvg_logo.clone().or(meta.logo),
             group: meta.group,

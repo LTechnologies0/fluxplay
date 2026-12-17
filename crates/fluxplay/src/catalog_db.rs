@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fluxplay_core::models::{
-    Category, CategorySelection, Channel, ContentKind, EpgProgramme, PlaylistBundle, SeriesCreditsRow,
-    SeriesItem, VodItem,
+    Category, CategorySelection, Channel, ContentKind, EpgProgramme, PlaylistBundle,
+    SeriesCreditsRow, SeriesItem, VodItem,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -141,7 +141,9 @@ impl CatalogDb {
     }
 
     fn conn(&self, source_id: Uuid) -> rusqlite::Result<&Connection> {
-        self.conns.get(&source_id).ok_or(rusqlite::Error::InvalidQuery)
+        self.conns
+            .get(&source_id)
+            .ok_or(rusqlite::Error::InvalidQuery)
     }
 
     fn any_conn(&self) -> Option<&Connection> {
@@ -149,11 +151,9 @@ impl CatalogDb {
     }
 
     fn meta_get_conn(conn: &Connection, key: &str) -> Option<String> {
-        conn.query_row(
-            "SELECT value FROM meta WHERE key = ?1",
-            params![key],
-            |r| r.get(0),
-        )
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
         .optional()
         .ok()
         .flatten()
@@ -334,7 +334,8 @@ impl CatalogDb {
         )?;
 
         {
-            let mut keep = tx.prepare("INSERT OR IGNORE INTO _keep_cat(id, content) VALUES(?1,?2)")?;
+            let mut keep =
+                tx.prepare("INSERT OR IGNORE INTO _keep_cat(id, content) VALUES(?1,?2)")?;
             let mut stmt = tx.prepare(
                 "INSERT INTO categories (source_id, id, name, content) VALUES (?1,?2,?3,?4)
                  ON CONFLICT(source_id, id, content) DO UPDATE SET name=excluded.name",
@@ -507,9 +508,8 @@ impl CatalogDb {
     ) -> rusqlite::Result<HashMap<String, VodItem>> {
         let mut map = HashMap::new();
         let conn = self.conn(source_id)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, payload FROM vod WHERE source_id = ?1 AND meta_ok = 1",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT id, payload FROM vod WHERE source_id = ?1 AND meta_ok = 1")?;
         let rows = stmt.query_map(params![sid], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -564,7 +564,13 @@ impl CatalogDb {
                bytes=excluded.bytes,
                path=excluded.path,
                url=excluded.url",
-            params![url_hash, url, path_s.as_ref(), bytes as i64, now_secs() as i64],
+            params![
+                url_hash,
+                url,
+                path_s.as_ref(),
+                bytes as i64,
+                now_secs() as i64
+            ],
         );
     }
 
@@ -638,12 +644,7 @@ impl CatalogDb {
     /// One catalog row. `table` is `vod`, `series`, or `channels`.
     /// With `source_id` the row is resolved in that profile only (the same
     /// content id commonly exists on several panels); without, first hit wins.
-    pub fn payload_by_id(
-        &self,
-        table: &str,
-        source_id: Option<Uuid>,
-        id: &str,
-    ) -> Option<String> {
+    pub fn payload_by_id(&self, table: &str, source_id: Option<Uuid>, id: &str) -> Option<String> {
         let table = match table {
             "vod" | "series" | "channels" => table,
             _ => return None,
@@ -652,7 +653,9 @@ impl CatalogDb {
             let conn = self.conns.get(&source_id)?;
             return conn
                 .query_row(
-                    &format!("SELECT payload FROM {table} WHERE source_id = ?1 AND id = ?2 LIMIT 1"),
+                    &format!(
+                        "SELECT payload FROM {table} WHERE source_id = ?1 AND id = ?2 LIMIT 1"
+                    ),
                     params![source_id.to_string(), id],
                     |row| row.get(0),
                 )
@@ -825,9 +828,7 @@ impl CatalogDb {
     fn ordered_conns(&self) -> Vec<(Uuid, &Connection)> {
         let mut ids: Vec<Uuid> = self.conns.keys().copied().collect();
         ids.sort();
-        ids.into_iter()
-            .map(|id| (id, &self.conns[&id]))
-            .collect()
+        ids.into_iter().map(|id| (id, &self.conns[&id])).collect()
     }
 
     fn search_fts_or_like(
@@ -955,8 +956,9 @@ impl CatalogDb {
                     collect_ids(conn, &sql, params![q, cid, remain as i64])
                 }
                 None => {
-                    let sql =
-                        format!("SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' LIMIT ?2");
+                    let sql = format!(
+                        "SELECT id FROM {table} WHERE lower(name) LIKE ?1 ESCAPE '\\' LIMIT ?2"
+                    );
                     collect_ids(conn, &sql, params![q, remain as i64])
                 }
             };
@@ -997,32 +999,32 @@ impl CatalogDb {
             Err(e) => {
                 warn!(%source_id, id, error = %e, "vod payload json parse failed, using defaults");
                 VodItem {
-            id: id.to_string(),
-            name: String::new(),
-            stream_url: String::new(),
-            poster: None,
-            plot: None,
-            year: None,
-            rating: None,
-            genre: None,
-            imdb_id: None,
-            imdb_votes: None,
-            actors: None,
-            director: None,
-            writer: None,
-            runtime: None,
-            rated: None,
-            awards: None,
-            language: None,
-            country: None,
-            category_id: None,
-            source_id: Some(source_id),
-            added: None,
-            backdrop: None,
-            trailer: None,
-            keywords: None,
-            production_companies: None,
-            collection: None,
+                    id: id.to_string(),
+                    name: String::new(),
+                    stream_url: String::new(),
+                    poster: None,
+                    plot: None,
+                    year: None,
+                    rating: None,
+                    genre: None,
+                    imdb_id: None,
+                    imdb_votes: None,
+                    actors: None,
+                    director: None,
+                    writer: None,
+                    runtime: None,
+                    rated: None,
+                    awards: None,
+                    language: None,
+                    country: None,
+                    category_id: None,
+                    source_id: Some(source_id),
+                    added: None,
+                    backdrop: None,
+                    trailer: None,
+                    keywords: None,
+                    production_companies: None,
+                    collection: None,
                 }
             }
         };
@@ -1102,36 +1104,36 @@ impl CatalogDb {
             Err(e) => {
                 warn!(%source_id, id, error = %e, "series payload json parse failed, using defaults");
                 SeriesItem {
-            id: id.to_string(),
-            name: String::new(),
-            cover: None,
-            banner: None,
-            plot: None,
-            year: None,
-            rating: None,
-            genre: None,
-            imdb_id: None,
-            imdb_votes: None,
-            actors: None,
-            director: None,
-            writer: None,
-            runtime: None,
-            rated: None,
-            awards: None,
-            language: None,
-            country: None,
-            seasons: Vec::new(),
-            source_id: Some(source_id),
-            category_id: None,
-            added: None,
-            backdrop: None,
-            trailer: None,
-            keywords: None,
-            production_companies: None,
-            collection: None,
-            seasons_count: None,
-            episodes_count: None,
-            status: None,
+                    id: id.to_string(),
+                    name: String::new(),
+                    cover: None,
+                    banner: None,
+                    plot: None,
+                    year: None,
+                    rating: None,
+                    genre: None,
+                    imdb_id: None,
+                    imdb_votes: None,
+                    actors: None,
+                    director: None,
+                    writer: None,
+                    runtime: None,
+                    rated: None,
+                    awards: None,
+                    language: None,
+                    country: None,
+                    seasons: Vec::new(),
+                    source_id: Some(source_id),
+                    category_id: None,
+                    added: None,
+                    backdrop: None,
+                    trailer: None,
+                    keywords: None,
+                    production_companies: None,
+                    collection: None,
+                    seasons_count: None,
+                    episodes_count: None,
+                    status: None,
                 }
             }
         };
@@ -1237,10 +1239,20 @@ impl CatalogDb {
                 continue;
             }
             item.actors = Some(actors.clone());
-            if item.director.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            if item
+                .director
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+            {
                 item.director = director.clone();
             }
-            if item.runtime.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            if item
+                .runtime
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+            {
                 item.runtime = runtime.clone();
             }
             let payload = serde_json::to_string(&item).unwrap_or_default();
@@ -1341,10 +1353,7 @@ impl CatalogDb {
         }
     }
 
-    pub fn meta_cache_get_imdb(
-        &self,
-        imdb_id: &str,
-    ) -> Option<crate::metadata::MetaPatch> {
+    pub fn meta_cache_get_imdb(&self, imdb_id: &str) -> Option<crate::metadata::MetaPatch> {
         for conn in self.conns.values() {
             let payload: Result<String, _> = conn.query_row(
                 "SELECT payload FROM meta_cache WHERE imdb_id = ?1 AND is_miss = 0 LIMIT 1",
@@ -1506,10 +1515,14 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
 
     // Columns added in later revisions — before the indexes that use them, or an
     // old catalog fails to open.
-    let _ = conn
-        .execute("ALTER TABLE vod ADD COLUMN meta_ok INTEGER NOT NULL DEFAULT 0", []);
-    let _ = conn
-        .execute("ALTER TABLE series ADD COLUMN meta_ok INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute(
+        "ALTER TABLE vod ADD COLUMN meta_ok INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE series ADD COLUMN meta_ok INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     conn.execute_batch(
         r#"
         CREATE INDEX IF NOT EXISTS idx_vod_cat ON vod(category_id);
@@ -1563,8 +1576,6 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
 
     Ok(())
 }
-
-
 
 /// Active legacy DB, or archived `.migrated.bak` after a prior split.
 fn legacy_catalog_source() -> Option<PathBuf> {
@@ -1811,9 +1822,7 @@ fn repair_incomplete_profiles(known_ids: &[Uuid]) {
         };
         let mut missing: Vec<&str> = Vec::new();
         for table in ["channels", "vod", "series"] {
-            if source_table_count(&dst, table, id) == 0
-                && source_table_count(&src, table, id) > 0
-            {
+            if source_table_count(&dst, table, id) == 0 && source_table_count(&src, table, id) > 0 {
                 missing.push(table);
             }
         }
@@ -1886,9 +1895,7 @@ pub fn ingest_sources_blocking(
     let approx: u64 = results
         .iter()
         .filter_map(|(_, r)| r.as_ref().ok())
-        .map(|p| {
-            (p.categories.len() + p.channels.len() + p.vod.len() + p.series.len()) as u64
-        })
+        .map(|p| (p.categories.len() + p.channels.len() + p.vod.len() + p.series.len()) as u64)
         .sum();
     progress.reset(approx.max(1));
     let mut done_acc = 0u64;
@@ -1900,8 +1907,7 @@ pub fn ingest_sources_blocking(
                     + part.vod.len()
                     + part.series.len()) as u64;
                 let epg = part.epg.clone();
-                match db.apply_source_bundle_progressive(source_id, part, Some(progress.as_ref()))
-                {
+                match db.apply_source_bundle_progressive(source_id, part, Some(progress.as_ref())) {
                     Ok(res) => {
                         if let Err(e) = db.merge_epg(source_id, &epg) {
                             warn!(error = %e, "catalog epg merge failed");
@@ -1946,7 +1952,8 @@ pub fn ingest_one_blocking(
     progress: std::sync::Arc<JobProgress>,
 ) -> Result<BundleApplyKind, String> {
     progress.reset(1);
-    let mut db = CatalogDb::open(&[source_id]).ok_or_else(|| "catalog db open failed".to_string())?;
+    let mut db =
+        CatalogDb::open(&[source_id]).ok_or_else(|| "catalog db open failed".to_string())?;
     let epg = part.epg.clone();
     let res = db
         .apply_source_bundle_progressive(source_id, part, Some(progress.as_ref()))
@@ -2073,9 +2080,14 @@ pub fn portal_checksum(part: &PlaylistBundle) -> String {
                 .seasons
                 .iter()
                 .flat_map(|se| {
-                    se.episodes
-                        .iter()
-                        .map(move |e| (se.season_number, e.episode_num, e.id.as_str(), e.stream_url.as_str()))
+                    se.episodes.iter().map(move |e| {
+                        (
+                            se.season_number,
+                            e.episode_num,
+                            e.id.as_str(),
+                            e.stream_url.as_str(),
+                        )
+                    })
                 })
                 .collect();
             eps.sort_unstable();
@@ -2097,7 +2109,22 @@ pub fn portal_checksum(part: &PlaylistBundle) -> String {
         })
         .collect();
     series.sort_unstable_by(|a, b| a.0.cmp(b.0));
-    for (id, name, cover, banner, cat, year, rating, genre, actors, added, seasons, eps_count, eps) in series {
+    for (
+        id,
+        name,
+        cover,
+        banner,
+        cat,
+        year,
+        rating,
+        genre,
+        actors,
+        added,
+        seasons,
+        eps_count,
+        eps,
+    ) in series
+    {
         hasher.update(id.as_bytes());
         hasher.update([0]);
         hasher.update(name.as_bytes());
@@ -2144,9 +2171,10 @@ fn prefer_longer(dst: &mut Option<String>, src: Option<String>) {
 
 fn prefer_if_empty(dst: &mut Option<String>, src: Option<String>) {
     if dst.as_ref().map(|s| s.is_empty()).unwrap_or(true)
-        && src.as_ref().map(|s| !s.is_empty()).unwrap_or(false) {
-            *dst = src;
-        }
+        && src.as_ref().map(|s| !s.is_empty()).unwrap_or(false)
+    {
+        *dst = src;
+    }
 }
 
 fn merge_vod_keep_meta(portal: &mut VodItem, old: &VodItem) {

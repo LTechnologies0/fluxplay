@@ -37,36 +37,36 @@ pub fn parse_xmltv(xml: &str) -> Result<Vec<EpgProgramme>> {
                 let name = e.name();
                 let name = name.as_ref();
                 if name == b"programme" {
-                        in_programme = true;
-                        channel_id.clear();
-                        start = None;
-                        stop = None;
-                        title = None;
-                        description = None;
-                        category = None;
-                        for ax in e.attributes().flatten() {
-                            let key = ax.key.as_ref();
-                            let val = ax
-                                .unescape_value()
-                                .map(|v| v.to_string())
-                                .unwrap_or_default();
-                            if key == b"channel" {
-                                channel_id = val.trim().to_string();
-                            } else if key == b"start" {
-                                start = parse_xmltv_time(&val);
-                            } else if key == b"stop" {
-                                stop = parse_xmltv_time(&val);
-                            }
+                    in_programme = true;
+                    channel_id.clear();
+                    start = None;
+                    stop = None;
+                    title = None;
+                    description = None;
+                    category = None;
+                    for ax in e.attributes().flatten() {
+                        let key = ax.key.as_ref();
+                        let val = ax
+                            .unescape_value()
+                            .map(|v| v.to_string())
+                            .unwrap_or_default();
+                        if key == b"channel" {
+                            channel_id = val.trim().to_string();
+                        } else if key == b"start" {
+                            start = parse_xmltv_time(&val);
+                        } else if key == b"stop" {
+                            stop = parse_xmltv_time(&val);
                         }
+                    }
                 } else if in_programme && name == b"title" {
-                        capture = Some("title");
-                        text_buf.clear();
+                    capture = Some("title");
+                    text_buf.clear();
                 } else if in_programme && name == b"desc" {
-                        capture = Some("desc");
-                        text_buf.clear();
+                    capture = Some("desc");
+                    text_buf.clear();
                 } else if in_programme && name == b"category" {
-                        capture = Some("category");
-                        text_buf.clear();
+                    capture = Some("category");
+                    text_buf.clear();
                 }
             }
             Ok(Event::Text(t)) => {
@@ -85,37 +85,37 @@ pub fn parse_xmltv(xml: &str) -> Result<Vec<EpgProgramme>> {
                 // Several `<title lang=…>` / `<desc>`: the first one (main language) wins.
                 let text = std::mem::take(&mut text_buf).trim().to_string();
                 if name == b"title" && capture == Some("title") {
-                        if title.is_none() && !text.is_empty() {
-                            title = Some(text);
-                        }
-                        capture = None;
+                    if title.is_none() && !text.is_empty() {
+                        title = Some(text);
+                    }
+                    capture = None;
                 } else if name == b"desc" && capture == Some("desc") {
-                        if description.is_none() && !text.is_empty() {
-                            description = Some(text);
-                        }
-                        capture = None;
+                    if description.is_none() && !text.is_empty() {
+                        description = Some(text);
+                    }
+                    capture = None;
                 } else if name == b"category" && capture == Some("category") {
-                        if category.is_none() && !text.is_empty() {
-                            category = Some(text);
-                        }
-                        capture = None;
+                    if category.is_none() && !text.is_empty() {
+                        category = Some(text);
+                    }
+                    capture = None;
                 } else if name == b"programme" && in_programme {
-                        if let (Some(st), Some(ti)) = (start.take(), title.take()) {
-                            let p = EpgProgramme {
-                                channel_id: channel_id.clone(),
-                                title: ti,
-                                description: description.take(),
-                                start: st,
-                                stop: stop.take().unwrap_or(st),
-                                category: category.take(),
-                            };
-                            if p.stop > p.start {
-                                programmes.push(p);
-                            } else {
-                                open_ended.push(p);
-                            }
+                    if let (Some(st), Some(ti)) = (start.take(), title.take()) {
+                        let p = EpgProgramme {
+                            channel_id: channel_id.clone(),
+                            title: ti,
+                            description: description.take(),
+                            start: st,
+                            stop: stop.take().unwrap_or(st),
+                            category: category.take(),
+                        };
+                        if p.stop > p.start {
+                            programmes.push(p);
+                        } else {
+                            open_ended.push(p);
                         }
-                        in_programme = false;
+                    }
+                    in_programme = false;
                 }
             }
             Ok(Event::Eof) => break,
@@ -149,9 +149,13 @@ fn close_open_ended(programmes: &mut Vec<EpgProgramme>, mut open_ended: Vec<EpgP
     if open_ended.is_empty() {
         return;
     }
-    let mut starts: std::collections::HashMap<&str, Vec<DateTime<Utc>>> = std::collections::HashMap::new();
+    let mut starts: std::collections::HashMap<&str, Vec<DateTime<Utc>>> =
+        std::collections::HashMap::new();
     for p in programmes.iter().chain(open_ended.iter()) {
-        starts.entry(p.channel_id.as_str()).or_default().push(p.start);
+        starts
+            .entry(p.channel_id.as_str())
+            .or_default()
+            .push(p.start);
     }
     for v in starts.values_mut() {
         v.sort_unstable();
@@ -191,7 +195,8 @@ fn parse_xmltv_time(raw: &str) -> Option<DateTime<Utc>> {
     }
     match parse_offset_secs(offset_part) {
         Some(secs) => Some(
-            DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc) - chrono::Duration::seconds(secs),
+            DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
+                - chrono::Duration::seconds(secs),
         ),
         None => Some(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)),
     }
@@ -199,8 +204,12 @@ fn parse_xmltv_time(raw: &str) -> Option<DateTime<Utc>> {
 
 /// `+0200`, `+02:00`, `+02`, `-0530`, `Z` → offset east of UTC in seconds.
 fn parse_offset_secs(raw: &str) -> Option<i64> {
-    let s: String = raw.chars().filter(|c| !c.is_whitespace() && *c != ':').collect();
-    if s.eq_ignore_ascii_case("z") || s.eq_ignore_ascii_case("utc") || s.eq_ignore_ascii_case("gmt") {
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ':')
+        .collect();
+    if s.eq_ignore_ascii_case("z") || s.eq_ignore_ascii_case("utc") || s.eq_ignore_ascii_case("gmt")
+    {
         return Some(0);
     }
     let (sign, digits) = match s.as_bytes().first()? {
@@ -213,7 +222,10 @@ fn parse_offset_secs(raw: &str) -> Option<i64> {
     }
     let (h, m) = match digits.len() {
         1 | 2 => (digits.parse::<i64>().ok()?, 0),
-        4 => (digits[..2].parse::<i64>().ok()?, digits[2..].parse::<i64>().ok()?),
+        4 => (
+            digits[..2].parse::<i64>().ok()?,
+            digits[2..].parse::<i64>().ok()?,
+        ),
         _ => return None,
     };
     (h <= 14 && m < 60).then_some(sign * (h * 3600 + m * 60))
