@@ -392,8 +392,8 @@ impl CatalogDb {
         {
             let mut keep = tx.prepare("INSERT OR IGNORE INTO _keep_vod(id) VALUES(?1)")?;
             let mut stmt = tx.prepare(
-                "INSERT INTO vod (source_id, id, payload, name, year, genre, category_id, meta_ok, poster)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                "INSERT INTO vod (source_id, id, payload, name, year, genre, category_id, meta_ok, poster, stream_url)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                   ON CONFLICT(source_id, id) DO UPDATE SET
                    payload=excluded.payload,
                    name=excluded.name,
@@ -401,7 +401,8 @@ impl CatalogDb {
                    genre=excluded.genre,
                    category_id=excluded.category_id,
                    meta_ok=excluded.meta_ok,
-                   poster=excluded.poster",
+                   poster=excluded.poster,
+                   stream_url=excluded.stream_url",
             )?;
             for chunk in merged.vod.chunks(DEFAULT_CHUNK) {
                 for v in chunk {
@@ -418,6 +419,7 @@ impl CatalogDb {
                         v.category_id,
                         meta_ok,
                         v.poster,
+                        v.stream_url,
                     ])?;
                 }
                 if let Some(p) = progress {
@@ -881,7 +883,7 @@ impl CatalogDb {
                 Ok(VodItem {
                     id: row.get(0)?,
                     name: row.get(1)?,
-                    stream_url: row.get(2)?,
+                    stream_url: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     poster: row.get(3)?,
                     category_id: row.get(4)?,
                     ..VodItem {
