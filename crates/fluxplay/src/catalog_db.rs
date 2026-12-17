@@ -2181,6 +2181,18 @@ pub fn load_bundle_parts_blocking(
         .map_err(|e| e.to_string())
 }
 
+/// Load only id/name/poster/category_id (no JSON payload parsing) for the
+/// browse/mosaic UI. Full metadata is fetched on-demand via
+/// [`payload_by_id`] when the viewer opens a detail view.
+pub fn load_bundle_light_parts_blocking(
+    source_ids: &[Uuid],
+    parts: CatalogParts,
+) -> Result<PlaylistBundle, String> {
+    let db = CatalogDb::open(source_ids).ok_or_else(|| "catalog db open failed".to_string())?;
+    db.load_bundle_light(source_ids, parts)
+        .map_err(|e| e.to_string())
+}
+
 pub fn portal_checksum(part: &PlaylistBundle) -> String {
     let mut hasher = Sha256::new();
     let mut cats: Vec<_> = part

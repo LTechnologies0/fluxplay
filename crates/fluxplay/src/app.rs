@@ -10987,7 +10987,7 @@ impl FluxPlay {
         Task::perform(
             async move {
                 crate::async_jobs::run_blocking(move || {
-                    crate::catalog_db::load_bundle_parts_blocking(&ids, parts)
+                    crate::catalog_db::load_bundle_light_parts_blocking(&ids, parts)
                 })
                 .await
                 .unwrap_or_else(Err)
