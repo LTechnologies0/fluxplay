@@ -605,7 +605,7 @@ fn probe_monitor() -> Option<(String, u32, u32, u32, &'static str)> {
             .find(|a| a.primary)
             .map(|a| a.name)
             .unwrap_or_else(|| "Écran principal".into());
-        return Some((name, hz.clamp(MIN_HZ, MAX_HZ), w, h, "win32"));
+        Some((name, hz.clamp(MIN_HZ, MAX_HZ), w, h, "win32"))
     }
     #[cfg(all(not(target_os = "android"), not(windows)))]
     {
@@ -838,12 +838,12 @@ fn probe_gpu_topology() -> GpuTopology {
         let Some(display) = devices.first().cloned() else {
             return GpuTopology::single("GPU", GpuTier::Unknown);
         };
-        return GpuTopology {
+        GpuTopology {
             devices,
             decode: display.clone(),
             display,
             policy: crate::gpu_topology::GpuDecodePolicy::SameAsDisplay,
-        };
+        }
     }
     #[cfg(all(not(target_os = "android"), not(windows)))]
     {
