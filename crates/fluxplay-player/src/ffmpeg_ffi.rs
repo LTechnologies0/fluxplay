@@ -10,6 +10,8 @@
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 use std::ptr;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 use tracing::{debug, error, info};
 
@@ -128,13 +130,50 @@ pub(crate) struct PulledFrame {
     pub gpu_slot: Option<u32>,
 }
 
+/// Pool of reusable RGBA buffers to avoid reallocating w*h*4 on every frame.
+/// Keeps 2 buffers: one being filled by the decode thread, one held by the UI
+/// for upload. Capacity is retained across frames — only the first pull of a
+/// given size pays the allocation cost.
+struct RgbaBufferPool {
+    buffers: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+/// Reusable handle to a buffer from the pool. Returns the buffer on drop.
+pub(crate) struct PooledRgba {
+    buf: Vec<u8>,
+    pool: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl PooledRgba {
+    /// Consume the pooled buffer without returning it to the pool.
+    /// The caller takes ownership and must return it via [`LibFfmpeg::recycle_rgba`]
+    /// when done.
+    pub fn into_buf(mut self) -> Vec<u8> {
+        // Prevent Drop from returning the (now empty) buffer to the pool.
+        let buf = std::mem::take(&mut self.buf);
+        std::mem::forget(self);
+        buf
+    }
+}
+
+impl Drop for PooledRgba {
+    fn drop(&mut self) {
+        self.buf.clear(); // keep capacity
+        if let Ok(mut pool) = self.pool.lock() {
+            if pool.len() < 3 {
+                pool.push(std::mem::take(&mut self.buf));
+            }
+        }
+    }
+}
+
 /// Embedded FFmpeg player owned by the UI tick thread.
 pub struct LibFfmpeg {
     ptr: *mut FluxFfmpegPlayer,
     /// Keep CStrings alive for the open call (decode thread copies them).
     _keepalive: Vec<CString>,
-    /// Recycled pull destination — avoid `vec![0; w*h*4]` every present.
-    pull_buf: std::sync::Mutex<Vec<u8>>,
+    /// Pool of reusable RGBA pull buffers — avoids reallocating w*h*4 per frame.
+    pull_pool: RgbaBufferPool,
     last_out_w: std::sync::atomic::AtomicU32,
     last_out_h: std::sync::atomic::AtomicU32,
     /// Stage buffers CUDA writes into; dropped only after the decoder closed.
@@ -209,7 +248,9 @@ impl LibFfmpeg {
         Ok(Self {
             ptr,
             _keepalive: keepalive,
-            pull_buf: std::sync::Mutex::new(Vec::new()),
+            pull_pool: RgbaBufferPool {
+                buffers: Arc::new(Mutex::new(Vec::new())),
+            },
             last_out_w: std::sync::atomic::AtomicU32::new(0),
             last_out_h: std::sync::atomic::AtomicU32::new(0),
             gpu_slots: std::sync::Mutex::new(None),
@@ -243,7 +284,7 @@ impl LibFfmpeg {
         unsafe { flux_ffmpeg_set_present_hz(self.ptr, hz as c_int) };
     }
 
-    pub fn pull_rgba(&self, w: u32, h: u32) -> Option<(u32, u32, Vec<u8>)> {
+    pub fn pull_rgba(&self, w: u32, h: u32) -> Option<(u32, u32, PooledRgba)> {
         let (w, h) = Self::soft_present_dims(w, h);
         self.set_output_size(w, h);
         if !self.has_frame() {
@@ -263,17 +304,24 @@ impl LibFfmpeg {
         let aw = fw.max(w);
         let ah = fh.max(h);
         let need = (aw as usize).saturating_mul(ah as usize).saturating_mul(4);
-        let mut slot = self.pull_buf.lock().ok()?;
-        // Safe zero-fill instead of set_len: if the C memcpy writes fewer bytes than
-        // `need`, we never read uninitialized memory. The zero-fill is negligible
-        // compared to video decoding.
-        slot.resize(need, 0);
+        // Borrow a buffer from the pool (capacity retained across frames).
+        let mut slot = self.pull_pool.buffers.lock().ok()?;
+        let mut buf = if let Some(mut b) = slot.pop() {
+            if b.capacity() < need {
+                b.reserve(need - b.capacity());
+            }
+            unsafe { b.set_len(need); }
+            b
+        } else {
+            Vec::with_capacity(need)
+        };
+        drop(slot);
         let mut got_w = 0;
         let mut got_h = 0;
         let ok = unsafe {
             flux_ffmpeg_pull_rgba(
                 self.ptr,
-                slot.as_mut_ptr(),
+                buf.as_mut_ptr(),
                 aw as c_int,
                 ah as c_int,
                 &mut got_w,
@@ -284,12 +332,29 @@ impl LibFfmpeg {
             let n = (got_w as usize)
                 .saturating_mul(got_h as usize)
                 .saturating_mul(4);
-            slot.truncate(n);
-            let out = std::mem::replace(&mut *slot, Vec::with_capacity(need));
-            Some((got_w as u32, got_h as u32, out))
+            buf.truncate(n);
+            Some((got_w as u32, got_h as u32, PooledRgba {
+                buf,
+                pool: self.pull_pool.buffers.clone(),
+            }))
         } else {
-            slot.clear();
+            // Return buffer to pool without truncating (capacity kept).
+            if let Ok(mut pool) = self.pull_pool.buffers.lock() {
+                if pool.len() < 3 {
+                    pool.push(buf);
+                }
+            }
             None
+        }
+    }
+
+    /// Return a pulled RGBA buffer to the pool for reuse.
+    pub(crate) fn recycle_rgba(&self, mut buf: Vec<u8>) {
+        buf.clear(); // keep capacity
+        if let Ok(mut pool) = self.pull_pool.buffers.lock() {
+            if pool.len() < 3 {
+                pool.push(buf);
+            }
         }
     }
 

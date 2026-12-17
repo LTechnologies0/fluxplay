@@ -155,16 +155,21 @@ impl FfmpegPump {
                     } else {
                         let w = want_w_t.load(Ordering::Relaxed);
                         let h = want_h_t.load(Ordering::Relaxed);
-                        ff.pull_rgba(w, h).map(|(fw, fh, pixels)| VideoFrame {
-                            layout: PixelLayout::Rgba,
-                            width: fw,
-                            height: fh,
-                            pitch: fw * 4,
-                            sar: (1, 1),
-                            matrix: ColorMatrix::Bt709,
-                            full_range: true,
-                            data: FrameData::Cpu(pixels),
-                        })
+                        if let Some((fw, fh, pooled)) = ff.pull_rgba(w, h) {
+                            let pixels = pooled.into_buf();
+                            Some(VideoFrame {
+                                layout: PixelLayout::Rgba,
+                                width: fw,
+                                height: fh,
+                                pitch: fw * 4,
+                                sar: (1, 1),
+                                matrix: ColorMatrix::Bt709,
+                                full_range: true,
+                                data: FrameData::Cpu(pixels),
+                            })
+                        } else {
+                            None
+                        }
                     };
                     match frame {
                         Some(frame) => {
@@ -173,9 +178,7 @@ impl FfmpegPump {
                             if let Ok(mut slot) = latest_t.lock() {
                                 if let Some(old) = slot.replace(Slot { frame, gen }) {
                                     if let FrameData::Cpu(buf) = old.frame.data {
-                                        if let Ok(mut r) = recycled_t.lock() {
-                                            r.get_or_insert(buf);
-                                        }
+                                        ff.recycle_rgba(buf);
                                     }
                                 }
                             }
