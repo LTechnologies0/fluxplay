@@ -310,7 +310,9 @@ impl LibFfmpeg {
             if b.capacity() < need {
                 b.reserve(need - b.capacity());
             }
-            unsafe { b.set_len(need); }
+            unsafe {
+                b.set_len(need);
+            }
             b
         } else {
             Vec::with_capacity(need)
@@ -333,10 +335,14 @@ impl LibFfmpeg {
                 .saturating_mul(got_h as usize)
                 .saturating_mul(4);
             buf.truncate(n);
-            Some((got_w as u32, got_h as u32, PooledRgba {
-                buf,
-                pool: self.pull_pool.buffers.clone(),
-            }))
+            Some((
+                got_w as u32,
+                got_h as u32,
+                PooledRgba {
+                    buf,
+                    pool: self.pull_pool.buffers.clone(),
+                },
+            ))
         } else {
             // Return buffer to pool without truncating (capacity kept).
             if let Ok(mut pool) = self.pull_pool.buffers.lock() {

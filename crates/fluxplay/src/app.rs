@@ -7672,7 +7672,7 @@ impl FluxPlay {
                     }
                     return more;
                 }
-                if self.pending_images.len() >= 10 {
+                if self.pending_images.len() >= 5 {
                     return Task::batch([
                         self.flush_pending_images(),
                         self.prefetch_visible_art(),
