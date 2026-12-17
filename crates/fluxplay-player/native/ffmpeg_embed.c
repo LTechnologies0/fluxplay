@@ -367,6 +367,18 @@ static int gpu_copy(FluxFfmpegPlayer *p, const AVFrame *f, int slot) {
 FluxFfmpegPlayer *flux_ffmpeg_open(const FluxFfmpegOpenOpts *opts) {
     if (!opts || !opts->url || !opts->url[0]) return NULL;
 
+    /* Pour les file:// URLs, vérifier que le fichier existe avant de lancer
+     * les threads de décodage. Évite de créer un player zombie pour une URL
+     * invalide. */
+    if (strncmp(opts->url, "file://", 7) == 0) {
+        const char *path = opts->url + 7;
+#ifdef _WIN32
+        /* Windows: file:///C:/... → C:/... */
+        if (path[0] == '/') path++;
+#endif
+        if (access(path, F_OK) != 0) return NULL;
+    }
+
     avformat_network_init();
 
     FluxFfmpegPlayer *p = (FluxFfmpegPlayer *)calloc(1, sizeof(*p));
