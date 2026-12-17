@@ -16,7 +16,9 @@ use fluxplay_core::Stopwatch;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, trace, warn};
 
-use crate::video_frame::{ColorMatrix, FrameData, PixelLayout, VideoFrame};
+use crate::video_frame::{FrameData, PixelLayout, VideoFrame};
+#[allow(unused_imports)]
+use crate::video_frame::ColorMatrix;
 use crate::{url_endpoint, PlayerError, Result};
 
 #[cfg(not(target_os = "android"))] // CLI/IPC player path — desktop only
@@ -495,6 +497,7 @@ fn soft_set(mpv: &crate::mpv_ffi::LibMpv, name: &str, value: &str) -> bool {
 }
 
 /// Truthy env flag (`1`/`true`/`yes`); mere presence (e.g. `=0`) does not enable.
+#[allow(dead_code)]
 fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| {
         let v = v.trim();
@@ -919,6 +922,7 @@ impl NativePlayer {
             }
         };
     }
+    #[allow(dead_code)]
     fn using_ffplay_cli(&self) -> bool {
         if self.backend != Some(BackendId::Ffmpeg) || self.child.is_none() {
             return false;
@@ -1743,6 +1747,7 @@ impl NativePlayer {
     /// Audio or subtitle tracks. `None` means the player lock was busy — keep
     /// the previous list instead of painting an empty menu for one frame.
     /// Also `None` when no native backend is available (no mpv/ffmpeg embed).
+    #[allow(dead_code)]
     pub fn tracks_polled(&self, kind: &str) -> Option<Vec<MediaTrack>> {
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         {
@@ -1974,6 +1979,7 @@ impl NativePlayer {
         if self.android_present.uses_soft_rgba() {
             return;
         }
+        #[allow(unused_variables)]
         let Some(fps) = self.content_fps() else {
             return;
         };
@@ -3359,6 +3365,7 @@ fn read_mpv_tracks(mpv: &crate::mpv_ffi::LibMpv, kind: &str) -> Vec<MediaTrack> 
     disambiguate_labels(out)
 }
 
+#[allow(dead_code)]
 fn track_label(nth: usize, lang: Option<&str>, title: Option<&str>, codec: Option<&str>) -> String {
     let lang = lang.map(pretty_lang).filter(|s| !s.is_empty());
     let title = title
@@ -3375,6 +3382,7 @@ fn track_label(nth: usize, lang: Option<&str>, title: Option<&str>, codec: Optio
     }
 }
 
+#[allow(dead_code)]
 fn pretty_sub_codec(codec: &str) -> Option<&'static str> {
     match codec.trim().to_ascii_lowercase().as_str() {
         "dvb_subtitle" | "dvbsub" | "dvb_sub" => Some("DVB"),
@@ -3389,6 +3397,7 @@ fn pretty_sub_codec(codec: &str) -> Option<&'static str> {
     }
 }
 
+#[allow(dead_code)]
 fn pretty_lang(code: &str) -> String {
     let raw = code.trim().to_ascii_lowercase();
     let c = raw.split(['-', '_']).next().unwrap_or(&raw);
@@ -3426,6 +3435,7 @@ fn pretty_lang(code: &str) -> String {
     .to_string()
 }
 
+#[allow(dead_code)]
 fn disambiguate_labels(mut tracks: Vec<MediaTrack>) -> Vec<MediaTrack> {
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for t in &tracks {
