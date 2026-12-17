@@ -3,8 +3,8 @@
 use fluxplay_core::models::{
     Category, Channel, ContentKind, MediaSource, PlaylistBundle, SeriesItem, SourceKind, VodItem,
 };
+use fluxplay_core::profile_scope;
 use fluxplay_core::protocol::StreamScheme;
-use fluxplay_core::Stopwatch;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tracing::{debug, error, info, trace, warn};
@@ -31,6 +31,7 @@ impl std::fmt::Debug for StalkerClient {
 
 impl StalkerClient {
     pub fn from_source(source: &MediaSource) -> Result<Self> {
+        profile_scope!("fluxplay_providers::stalker", "from_source");
         if source.kind != SourceKind::Stalker {
             return Err(ProviderError::Unsupported(source.kind));
         }
@@ -116,7 +117,7 @@ impl StalkerClient {
     }
 
     pub async fn handshake(&mut self) -> Result<()> {
-        let _prof = Stopwatch::start("stalker_handshake");
+        profile_scope!("fluxplay_providers::stalker", "handshake");
         debug!(portal = %self.portal, "Stalker handshake start");
         let value = self.request("stb", "handshake", &[("token", "")]).await?;
         let token = value
@@ -153,7 +154,7 @@ impl StalkerClient {
     }
 
     pub async fn load_bundle(&mut self) -> Result<PlaylistBundle> {
-        let _prof = Stopwatch::start("stalker_load_bundle");
+        profile_scope!("fluxplay_providers::stalker", "load_bundle");
         info!(source_id = %self.source_id, portal = %self.portal, "Stalker load_bundle start");
         if self.token.is_none() {
             self.handshake().await?;
@@ -385,7 +386,7 @@ impl StalkerClient {
     /// Each item carries its stream `cmd`; the category/genre is taken from
     /// the item's `genre` field when present.
     pub async fn load_all_vod(&self) -> Result<Vec<VodItem>> {
-        let _prof = Stopwatch::start("stalker_load_all_vod");
+        profile_scope!("fluxplay_providers::stalker", "load_all_vod");
         debug!(source_id = %self.source_id, "Stalker load_all_vod start");
         let value = self.request("itv", "get_all_vod", &[]).await?;
         let arr = value
@@ -508,7 +509,7 @@ impl StalkerClient {
     /// Seasons/episodes are fetched per-series on demand via `series_info`-like
     /// paths; here we load the series list with placeholder empty seasons.
     pub async fn load_all_series(&self) -> Result<Vec<SeriesItem>> {
-        let _prof = Stopwatch::start("stalker_load_all_series");
+        profile_scope!("fluxplay_providers::stalker", "load_all_series");
         debug!(source_id = %self.source_id, "Stalker load_all_series start");
         let value = self.request("itv", "get_all_series", &[]).await?;
         let arr = value

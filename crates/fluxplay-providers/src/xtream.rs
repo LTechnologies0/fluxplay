@@ -7,6 +7,7 @@ use fluxplay_core::models::{
     Category, Channel, ContentKind, MediaSource, PlaylistBundle, SeriesEpisode, SeriesItem,
     SeriesSeason, SourceKind, VodItem,
 };
+use fluxplay_core::profile_scope;
 use fluxplay_core::protocol::StreamScheme;
 use fluxplay_core::Stopwatch;
 use serde::Deserialize;
@@ -52,6 +53,7 @@ impl XtreamClient {
         username: String,
         password: String,
     ) -> Result<Self> {
+        profile_scope!("fluxplay_providers::xtream", "from_credentials");
         let mut base = base.trim().to_string();
         if !base.contains("://") {
             base = format!("http://{base}");
@@ -77,6 +79,7 @@ impl XtreamClient {
     }
 
     pub fn from_source(source: &MediaSource) -> Result<Self> {
+        profile_scope!("fluxplay_providers::xtream", "from_source");
         if source.kind != SourceKind::Xtream {
             return Err(ProviderError::Unsupported(source.kind));
         }
@@ -293,6 +296,7 @@ impl XtreamClient {
 
     /// Auth once so `stream_base` / `prefer_m3u8` match the panel CDN (needed for series/VOD URLs).
     pub async fn ensure_stream_base(&mut self) -> Result<()> {
+        profile_scope!("fluxplay_providers::xtream", "ensure_stream_base");
         if self.server_info_loaded {
             return Ok(());
         }
@@ -306,6 +310,7 @@ impl XtreamClient {
     /// Live auth round-trip (never the API cache: a dead server must look dead).
     /// Applies `server_info`; returns `user_info.max_connections` when known.
     pub async fn probe_auth(&mut self, timeout: std::time::Duration) -> Result<Option<u32>> {
+        profile_scope!("fluxplay_providers::xtream", "probe_auth");
         let client = crate::api_cache::shared_http()?;
         let resp = client
             .get(self.api_url(None)?)
@@ -446,7 +451,7 @@ impl XtreamClient {
     }
 
     pub async fn load_bundle(&mut self) -> Result<PlaylistBundle> {
-        let _prof = Stopwatch::start("xtream_load_bundle");
+        profile_scope!("fluxplay_providers::xtream", "load_bundle");
         info!(
             source_id = %self.source_id,
             portal = %self.portal,
@@ -576,7 +581,7 @@ impl XtreamClient {
         &self,
         categories: &[Category],
     ) -> (Vec<VodItem>, Vec<SeriesItem>) {
-        let _prof = Stopwatch::start("xtream_vod_series_full");
+        profile_scope!("fluxplay_providers::xtream", "load_vod_and_series_full");
         let (vod_dump, series_dump) =
             tokio::join!(self.try_load_all_vod(), self.try_load_all_series(),);
 
@@ -840,6 +845,7 @@ impl XtreamClient {
         category_ids: &[String],
         parallel: usize,
     ) -> Vec<VodItem> {
+        profile_scope!("fluxplay_providers::xtream", "load_vod_categories_parallel");
         parallel_map_categories(self, category_ids, parallel.max(1), true)
             .await
             .0
@@ -851,6 +857,10 @@ impl XtreamClient {
         category_ids: &[String],
         parallel: usize,
     ) -> Vec<SeriesItem> {
+        profile_scope!(
+            "fluxplay_providers::xtream",
+            "load_series_categories_parallel"
+        );
         parallel_map_categories(self, category_ids, parallel.max(1), false)
             .await
             .1
@@ -858,6 +868,7 @@ impl XtreamClient {
 
     /// VOD streams for one category (`get_vod_streams&category_id=`).
     pub async fn load_vod_category(&self, category_id: &str) -> Result<Vec<VodItem>> {
+        profile_scope!("fluxplay_providers::xtream", "load_vod_category");
         debug!(%category_id, "load_vod_category");
         let value = self
             .get_json_action("get_vod_streams", &[("category_id", category_id)])
@@ -879,6 +890,7 @@ impl XtreamClient {
 
     /// Series list for one category (`get_series&category_id=`).
     pub async fn load_series_category(&self, category_id: &str) -> Result<Vec<SeriesItem>> {
+        profile_scope!("fluxplay_providers::xtream", "load_series_category");
         debug!(%category_id, "load_series_category");
         let value = self
             .get_json_action("get_series", &[("category_id", category_id)])
@@ -899,6 +911,7 @@ impl XtreamClient {
     }
 
     pub async fn series_info(&self, series_id: &str) -> Result<SeriesItem> {
+        profile_scope!("fluxplay_providers::xtream", "series_info");
         debug!(%series_id, "series_info");
         let value = self
             .get_json_action(
@@ -1121,6 +1134,7 @@ impl XtreamClient {
     }
 
     async fn vod_info_with(&self, vod_id: &str, priority: bool) -> Result<VodItem> {
+        profile_scope!("fluxplay_providers::xtream", "vod_info_with");
         debug!(%vod_id, priority, "vod_info");
         let value = if priority {
             self.get_json_action_priority("get_vod_info", &[("vod_id", vod_id)])

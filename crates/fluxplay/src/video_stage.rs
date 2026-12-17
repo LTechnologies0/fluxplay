@@ -20,6 +20,8 @@ use iced::wgpu;
 use iced::widget::shader::{self, Viewport};
 use iced::{mouse, Element, Length, Rectangle};
 
+use fluxplay_core::profile_scope;
+
 /// Frames waiting for the render thread, and uploaded ones going back to the
 /// player for buffer reuse.
 #[derive(Default)]
@@ -47,6 +49,7 @@ pub fn is_ready() -> bool {
 /// Show `frame` on the next redraw. Returns the frame it replaces if that one
 /// was never drawn (recycle it).
 pub fn present(frame: VideoFrame) -> Option<VideoFrame> {
+    profile_scope!("fluxplay::video_stage", "present");
     let mut feed = FEED.lock().ok()?;
     feed.cleared = false;
     feed.pending.replace(frame)
@@ -54,6 +57,7 @@ pub fn present(frame: VideoFrame) -> Option<VideoFrame> {
 
 /// Drop the picture (playback stopped); its textures go at the next frame.
 pub fn clear() -> Option<VideoFrame> {
+    profile_scope!("fluxplay::video_stage", "clear");
     let mut feed = FEED.lock().ok()?;
     feed.cleared = true;
     feed.spent.clear();
@@ -65,6 +69,7 @@ pub fn clear() -> Option<VideoFrame> {
 /// itself, e.g. via [`crate::NativePlayer::recycle_video_frame`] or
 /// [`crate::NativePlayer::recycle_soft_rgba`]).
 pub fn push_spent(frame: VideoFrame) -> Option<VideoFrame> {
+    profile_scope!("fluxplay::video_stage", "push_spent");
     if let Ok(mut feed) = FEED.lock() {
         if feed.spent.len() < MAX_SPENT {
             feed.spent.push(frame);
@@ -83,6 +88,7 @@ pub fn push_spent(frame: VideoFrame) -> Option<VideoFrame> {
 
 /// Uploaded CPU frames whose buffers the player can reuse.
 pub fn take_spent() -> Vec<VideoFrame> {
+    profile_scope!("fluxplay::video_stage", "take_spent");
     match FEED.lock() {
         Ok(mut feed) => std::mem::take(&mut feed.spent),
         // Mutex empoisonné : on ne peut pas prendre les frames, on retourne vide.
@@ -95,6 +101,7 @@ pub fn take_spent() -> Vec<VideoFrame> {
 /// Forced display aspect (width / height) for decoded YUV frames. RGBA frames
 /// come from libmpv, which already applied it.
 pub fn set_aspect(aspect: Option<f32>) {
+    profile_scope!("fluxplay::video_stage", "set_aspect");
     if let Ok(mut feed) = FEED.lock() {
         feed.aspect = aspect.filter(|a| a.is_finite() && *a > 0.1);
     }
@@ -102,6 +109,7 @@ pub fn set_aspect(aspect: Option<f32>) {
 
 /// The stage widget; fills its parent.
 pub fn view<'a, Message: 'a>() -> Element<'a, Message> {
+    profile_scope!("fluxplay::video_stage", "view");
     iced::widget::shader(VideoProgram)
         .width(Length::Fill)
         .height(Length::Fill)

@@ -127,8 +127,15 @@ impl CatalogDb {
         }
         let _ = std::fs::create_dir_all(crate::storage::profile_images_dir(source_id));
         let conn = Connection::open(&path)?;
-        // Small page cache, no mmap of the whole file. Rows are read by query, not mapped in.
-        let _ = conn.pragma_update(None, "cache_size", -1024i64);
+        // WAL mode + NORMAL sync = inserts are appends, readers don't block writers.
+        // temp_store=MEMORY avoids temp file I/O for intermediate results.
+        // busy_timeout lets SQLite retry on lock contention instead of failing fast.
+        // cache_size raised to 20MB so hot catalog pages stay in RAM.
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let _ = conn.pragma_update(None, "temp_store", "MEMORY");
+        let _ = conn.pragma_update(None, "busy_timeout", 5000i64);
+        let _ = conn.pragma_update(None, "cache_size", -20480i64);
         let _ = conn.pragma_update(None, "mmap_size", 0i64);
         migrate_schema(&conn)?;
         self.conns.insert(source_id, conn);

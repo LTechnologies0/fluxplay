@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fluxplay_core::models::PlayerBackendPref;
+use fluxplay_core::profile_scope;
 use fluxplay_core::Stopwatch;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, trace, warn};
@@ -718,6 +719,7 @@ impl Default for NativePlayer {
 
 impl NativePlayer {
     pub fn new(opts: PlayOptions) -> Self {
+        profile_scope!("fluxplay_player::backend", "new");
         debug!(
             preferred = ?opts.preferred,
             hwdec = opts.hwdec,
@@ -1032,6 +1034,7 @@ impl NativePlayer {
     /// `w`×`h` is the stage size in pixels (libmpv renders at that size).
     /// Android Surface present modes never produce soft frames.
     pub fn pull_frame(&mut self, w: u32, h: u32) -> Option<VideoFrame> {
+        profile_scope!("fluxplay_player::backend", "pull_frame");
         if self.android_present.uses_surface() {
             return None;
         }
@@ -1384,7 +1387,7 @@ impl NativePlayer {
     }
 
     pub fn play(&mut self, url: &str) -> Result<BackendId> {
-        let _prof = Stopwatch::start("native_play");
+        profile_scope!("fluxplay_player::backend", "play");
         let endpoint = url_endpoint(url);
         debug!(%endpoint, preferred = ?self.opts.preferred, "NativePlayer::play");
         // stop() detaches mpv wid — preserve the Surface bind prepared by the app
@@ -1479,6 +1482,7 @@ impl NativePlayer {
     }
 
     pub fn stop(&mut self) {
+        profile_scope!("fluxplay_player::backend", "stop");
         let had = self.backend;
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         {
@@ -1531,6 +1535,7 @@ impl NativePlayer {
     }
 
     pub fn pause(&mut self, paused: bool) -> Result<()> {
+        profile_scope!("fluxplay_player::backend", "pause");
         debug!(paused, backend = ?self.backend, "NativePlayer::pause");
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         if let Some(mpv) = self.lock_mpv() {
@@ -1566,6 +1571,7 @@ impl NativePlayer {
     }
 
     pub fn set_volume(&mut self, vol: f32) -> Result<()> {
+        profile_scope!("fluxplay_player::backend", "set_volume");
         self.opts.volume = vol.clamp(0.0, 1.0);
         let v = (self.opts.volume * 100.0).clamp(0.0, 100.0);
         debug!(volume = self.opts.volume, "NativePlayer::set_volume");
@@ -1627,6 +1633,7 @@ impl NativePlayer {
 
     /// Relative seek in seconds (negative = rewind). Best with mpv / VOD.
     pub fn seek_relative(&mut self, secs: f64) -> Result<()> {
+        profile_scope!("fluxplay_player::backend", "seek_relative");
         debug!(secs, "NativePlayer::seek_relative");
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         if let Some(mpv) = self.lock_mpv() {

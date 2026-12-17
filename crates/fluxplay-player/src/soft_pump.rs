@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::mpv_ffi::LibMpv;
+use fluxplay_core::profile_scope;
 
 pub struct SoftFrame {
     pub w: u32,
@@ -37,6 +38,7 @@ pub struct SoftPump {
 
 impl SoftPump {
     pub fn start(mpv: Arc<Mutex<LibMpv>>) -> Self {
+        profile_scope!("fluxplay_player::soft_pump", "start");
         let frame_dirty = mpv
             .lock()
             .map(|g| g.frame_dirty_handle())
@@ -47,6 +49,7 @@ impl SoftPump {
     /// Start with a pre-shared dirty flag — the pump loop never takes the mpv
     /// lock just to check dirtiness (lock-free fast path).
     pub fn start_with_dirty(mpv: Arc<Mutex<LibMpv>>, frame_dirty: Arc<AtomicBool>) -> Self {
+        profile_scope!("fluxplay_player::soft_pump", "start_with_dirty");
         let stop = Arc::new(AtomicBool::new(false));
         let want_w = Arc::new(AtomicU32::new(1280));
         let want_h = Arc::new(AtomicU32::new(720));
@@ -190,6 +193,7 @@ impl SoftPump {
 
     /// Take the latest frame if newer than last consume (or any pending).
     pub fn take_frame(&self) -> Option<(u32, u32, Vec<u8>)> {
+        profile_scope!("fluxplay_player::soft_pump", "take_frame");
         let mut slot = self.latest.lock().ok()?;
         let frame = slot.take()?;
         self.consumed_gen
@@ -235,6 +239,7 @@ impl SoftPump {
 
     /// Arrête le pump et consume self. À appeler **avant** de détruire `LibMpv`.
     pub fn stop(mut self) {
+        profile_scope!("fluxplay_player::soft_pump", "stop");
         self.stop_inner();
         // self est droppé en fin de fonction → Drop::drop ré-appelle stop_inner()
         // mais self.join est déjà None, donc c'est un no-op.

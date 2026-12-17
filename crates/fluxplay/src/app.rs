@@ -7,6 +7,7 @@ use fluxplay_core::models::{
     PlaylistBundle, SeriesCreditPatch, SeriesCreditsRow, SeriesItem, SourceKind, ThemeMode,
     UpscalePref, VideoQualityPref, VodItem,
 };
+use fluxplay_core::profile_scope;
 use fluxplay_player::{
     detect_backends, target_profile, BackendId, PlayOptions, PlaybackState, StreamSession,
     VideoRect,
@@ -52,6 +53,7 @@ pub(crate) fn run_daemon() -> iced::Result {
     // Adapter pick happens before FluxPlay::new. Export the saved GPU first.
     let saved = crate::storage::load();
     export_gpu_env(&saved.settings.gpu_choice);
+    let _prof = fluxplay_core::profiler::ResourceStopwatch::start("run_daemon");
     iced::daemon(FluxPlay::new, FluxPlay::update, FluxPlay::view)
         .title(FluxPlay::title)
         .theme(FluxPlay::theme_for)
@@ -63,7 +65,7 @@ pub(crate) fn run_daemon() -> iced::Result {
 pub(crate) fn run_daemon_android(app: android_activity::AndroidApp) -> iced::Result {
     // Waydroid / many Android Vulkan surfaces reject the first iced wgpu adapter pick.
     std::env::set_var("WGPU_BACKEND", "gl");
-
+    profile_scope!("app", "run_daemon_android");
     // iced Settings (docs): default_font + fira-sans feature → reliable glyphs on Android
     // (system font probing is incomplete under NativeActivity / cosmic-text).
     iced::application(FluxPlay::new, FluxPlay::update, FluxPlay::view_android)
@@ -1126,6 +1128,7 @@ struct Notice {
 
 impl FluxPlay {
     fn new() -> (Self, Task<Message>) {
+        profile_scope!("app", "new");
         let persisted = storage::load();
         let mut sources = persisted.sources;
         sanitize_sources(&mut sources);
@@ -1893,6 +1896,7 @@ impl FluxPlay {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        profile_scope!("app", "subscription");
         let closes = window::close_events().map(Message::WindowClosed);
         let close_req = window::close_requests().map(Message::PlayerCloseRequested);
         // Android application() creates one window — catch it even if boot bind raced.
@@ -2667,8 +2671,7 @@ impl FluxPlay {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let _prof =
-            fluxplay_core::InteractionGuard::begin("update", profile_message_label(&message));
+        profile_scope!("app", "update");
         if let Some(action) = ui_action_label(&message) {
             tracing::info!(target: "fluxplay::ui", %action, "ui.interaction");
         }
@@ -3265,7 +3268,11 @@ impl FluxPlay {
                 }
                 let mut tasks = vec![self.snap_browse_scroll_task(), self.snap_cat_scroll_task()];
                 let parts = self.parts_for_tab();
-                if self.catalog_parts != parts || self.slice_missing(parts) {
+                // Reload from SQLite only if the part set changed AND the needed
+                // data isn't already in RAM. Otherwise rebuild the browse index
+                // from the bundle already loaded at boot — avoids redundant
+                // 300–450 ms SQLite reads on every tab switch.
+                if self.catalog_parts != parts && self.slice_missing(parts) {
                     tasks.push(self.load_catalog_task(parts));
                 } else {
                     tasks.push(self.rebuild_browse_index());
@@ -8121,6 +8128,7 @@ impl FluxPlay {
         category_id: Option<&str>,
         name: &str,
     ) -> String {
+        profile_scope!("app", "poster_caption");
         let year = crate::metadata::fmt_year(year);
         let age = self.resolved_age_label(rated, genre, category_id, name);
         let facts = match (year, age) {
@@ -10327,6 +10335,7 @@ impl FluxPlay {
     }
 
     fn rebuild_epg_now(&mut self) {
+        profile_scope!("app", "rebuild_epg_now");
         let at = chrono::Utc::now();
         let mut now_map: std::collections::HashMap<
             String,
@@ -10964,6 +10973,7 @@ impl FluxPlay {
     }
 
     fn load_catalog_task(&mut self, parts: crate::catalog_db::CatalogParts) -> Task<Message> {
+        profile_scope!("app", "load_catalog_task");
         let ids: Vec<Uuid> = self
             .sources
             .iter()
@@ -11275,37 +11285,59 @@ impl FluxPlay {
         bundle: PlaylistBundle,
         parts: crate::catalog_db::CatalogParts,
     ) {
+        profile_scope!("app", "apply_bundle_cache");
+        let all_parts = parts == crate::catalog_db::CatalogParts::all();
+
         if !bundle.categories.is_empty() {
             self.bundle.categories = bundle.categories;
         }
         if parts.channels {
             self.bundle.channels = bundle.channels;
-            self.bundle.vod.clear();
-            self.bundle.series.clear();
         }
         if parts.vod {
             self.bundle.vod = bundle.vod;
-            self.bundle
-                .vod
-                .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
-            self.bundle.series.clear();
-            self.bundle.channels.clear();
+            if !all_parts {
+                self.bundle
+                    .vod
+                    .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
+            }
         }
         if parts.series {
             self.bundle.series = bundle.series;
-            self.bundle
-                .series
-                .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
-            self.bundle.vod.clear();
-            self.bundle.channels.clear();
+            if !all_parts {
+                self.bundle
+                    .series
+                    .sort_by_key(|a| std::cmp::Reverse(a.added.unwrap_or(0)));
+            }
         }
         if parts.epg {
             self.bundle.epg = bundle.epg;
         } else if parts.vod || parts.series {
             self.bundle.epg.clear();
         }
+
+        // Only clear sibling collections when loading a single part type,
+        // never when loading all parts at boot (avoids wiping channels/vod
+        // that were just loaded, which would force redundant tab reloads).
+        if !all_parts {
+            if parts.channels {
+                self.bundle.vod.clear();
+                self.bundle.series.clear();
+            }
+            if parts.vod {
+                self.bundle.series.clear();
+                self.bundle.channels.clear();
+            }
+            if parts.series {
+                self.bundle.vod.clear();
+                self.bundle.channels.clear();
+            }
+        }
+
         self.vod_shelf_by_title.clear();
-        self.rebuild_epg_now();
+        if parts.epg {
+            self.rebuild_epg_now();
+        }
         tracing::info!(
             channels = self.bundle.channels.len(),
             vod = self.bundle.vod.len(),
@@ -11867,6 +11899,7 @@ impl FluxPlay {
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
+        profile_scope!("app", "view");
         let view_name = {
             #[cfg(target_os = "android")]
             {
@@ -12510,6 +12543,7 @@ impl FluxPlay {
     }
 
     fn view_channel_grid(&self, ui: UiTheme, guide: bool) -> Element<'_, Message> {
+        profile_scope!("app", "view_channel_grid");
         if !guide && self.shelf != Shelf::Catalog {
             return self.view_library(ui);
         }
@@ -12650,6 +12684,7 @@ impl FluxPlay {
     }
 
     fn view_browse_vod(&self, ui: UiTheme) -> Element<'_, Message> {
+        profile_scope!("app", "view_browse_vod");
         let m = self.layout_metrics();
         if let Some(detail) = &self.vod_detail {
             return self.view_vod_detail(ui, m, detail);
@@ -16778,6 +16813,7 @@ fn queue_from_series(
     Some((queue, idx))
 }
 
+#[allow(dead_code)]
 fn profile_message_label(message: &Message) -> &'static str {
     match message {
         Message::PlayerTick => "tick.player",

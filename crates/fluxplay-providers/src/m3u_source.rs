@@ -2,14 +2,14 @@ use std::path::Path;
 
 use fluxplay_core::m3u;
 use fluxplay_core::models::{MediaSource, PlaylistBundle};
-use fluxplay_core::Stopwatch;
+use fluxplay_core::profile_scope;
 use tracing::{debug, error, info, warn};
 
 use crate::user_agents::agents_for;
 use crate::{http_client, xtream_url, Result};
 
 pub async fn load_m3u_source(source: &MediaSource) -> Result<PlaylistBundle> {
-    let _prof = Stopwatch::start("load_m3u_source");
+    profile_scope!("fluxplay_providers::m3u_source", "load_m3u_source");
     let endpoint = source.endpoint.trim();
     debug!(source_id = %source.id, "load_m3u_source start");
     let body = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
@@ -43,7 +43,7 @@ pub async fn load_m3u_source(source: &MediaSource) -> Result<PlaylistBundle> {
 
 /// Download playlist text, rotating IPTV User-Agents on 885 / 403 / empty body.
 pub async fn fetch_playlist_body(endpoint: &str, source: &MediaSource) -> Result<String> {
-    let _prof = Stopwatch::start("fetch_playlist_body");
+    profile_scope!("fluxplay_providers::m3u_source", "fetch_playlist_body");
     let client = http_client()?;
     let agents = agents_for(source.user_agent.as_deref());
     let mut last_status = 0u16;

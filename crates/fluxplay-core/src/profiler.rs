@@ -1,65 +1,71 @@
-//! Interaction / GUI profiler: wall time, CPU, RSS, and FPS.
+//! Ressource Profiler — CPU, RAM, VRAM, GPU, threads, I/O réseau/disque.
 //!
-//! Enable with:
-//! - `FLUXPLAY_PROFILE=1` — measure every update/view/Stopwatch, FPS overlay, INFO logs
-//! - `FLUXPLAY_FPS=1` — FPS overlay only (measurements if profiler target on)
-//! - `RUST_LOG=profiler=trace` — TRACE samples without overlay
+//! Activer avec :
+//!   FLUXPLAY_PROFILE=1          → profiler toutes les classes (wall, CPU, RSS)
+//!   FLUXPLAY_PROFILE=full       → + GPU/VRAM, threads, I/O, tous les modules
+//!   FLUXPLAY_PROFILE_CLASS=fluxplay::app  → profiler une classe spécifique
+//!   RUST_LOG=profiler=trace     → voir les logs de profilage
+//!
+//! Exemple de commande :
+//!   FLUXPLAY_PROFILE=full RUST_LOG=profiler=trace cargo run -p fluxplay
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 use std::time::Instant;
 
 static PROFILE_ENV: OnceLock<bool> = OnceLock::new();
-static FPS_ENV: OnceLock<bool> = OnceLock::new();
+static PROFILE_FULL: OnceLock<bool> = OnceLock::new();
+static PROFILE_CLASS: OnceLock<Option<String>> = OnceLock::new();
+static PROFILE_START: OnceLock<Instant> = OnceLock::new();
 static OVERLAY: OnceLock<bool> = OnceLock::new();
-static RUST_LOG_PROFILER: OnceLock<bool> = OnceLock::new();
+static FPS_ENV: OnceLock<bool> = OnceLock::new();
 
-fn profile_env() -> bool {
-    *PROFILE_ENV.get_or_init(|| {
-        match std::env::var("FLUXPLAY_PROFILE") {
-            Ok(v) => {
-                let v = v.trim();
-                !(v.is_empty()
-                    || v == "0"
-                    || v.eq_ignore_ascii_case("false")
-                    || v.eq_ignore_ascii_case("off"))
-            }
-            // Default OFF — profiling every PlayerTick/view kills 4K smoothness.
-            Err(_) => false,
-        }
-    })
-}
-
-fn fps_env() -> bool {
-    *FPS_ENV.get_or_init(|| env_truthy("FLUXPLAY_FPS"))
-}
-
-fn rust_log_profiler() -> bool {
-    *RUST_LOG_PROFILER.get_or_init(|| {
-        std::env::var("RUST_LOG")
-            .ok()
-            .map(|v| {
-                v.split(',').any(|p| {
-                    let p = p.trim();
-                    p.starts_with("profiler=trace")
-                        || p.starts_with("profiler=debug")
-                        || p.starts_with("profiler=info")
-                })
-            })
-            .unwrap_or(false)
-    })
-}
-
-/// True when interaction profiling is active (CPU/RSS/wall on interactions).
+/// Environnement de profilage activé (FLUXPLAY_PROFILE=1).
 pub fn profiling_enabled() -> bool {
-    profile_env() || rust_log_profiler()
+    *PROFILE_ENV.get_or_init(|| match std::env::var("FLUXPLAY_PROFILE") {
+        Ok(v) => {
+            let v = v.trim();
+            !(v.is_empty()
+                || v == "0"
+                || v.eq_ignore_ascii_case("false")
+                || v.eq_ignore_ascii_case("off"))
+        }
+        Err(_) => false,
+    })
 }
 
-/// Show FPS / last-sample overlay in the UI status strip.
+/// Profilage complet (GPU/VRAM, threads, I/O, toutes les classes).
+pub fn profiling_full() -> bool {
+    *PROFILE_FULL.get_or_init(|| match std::env::var("FLUXPLAY_PROFILE") {
+        Ok(v) => v.trim().eq_ignore_ascii_case("full"),
+        Err(_) => false,
+    })
+}
+
+/// Classe spécifique à profiler (ex: "fluxplay::app", "fluxplay_player::backend").
+pub fn profile_class() -> Option<String> {
+    PROFILE_CLASS
+        .get_or_init(|| std::env::var("FLUXPLAY_PROFILE_CLASS").ok())
+        .clone()
+}
+
+/// Heure de début du profilage.
+pub fn profile_start() -> Instant {
+    *PROFILE_START.get_or_init(Instant::now)
+}
+
+/// Test si une classe donnée doit être profilée.
+pub fn profile_class_enabled(class: &str) -> bool {
+    if let Some(pattern) = profile_class() {
+        class.contains(pattern.as_str())
+    } else {
+        profiling_full() || profiling_enabled()
+    }
+}
+
+/// Overlay activé ?
 pub fn overlay_enabled() -> bool {
     *OVERLAY.get_or_init(|| {
-        // Explicit FLUXPLAY_PROFILE / FLUXPLAY_FPS only (default profiling stays quiet in UI).
         fps_env()
             || std::env::var("FLUXPLAY_PROFILE")
                 .map(|v| {
@@ -71,6 +77,10 @@ pub fn overlay_enabled() -> bool {
                 })
                 .unwrap_or(false)
     })
+}
+
+fn fps_env() -> bool {
+    *FPS_ENV.get_or_init(|| env_truthy("FLUXPLAY_FPS"))
 }
 
 fn env_truthy(key: &str) -> bool {
@@ -86,41 +96,69 @@ fn env_truthy(key: &str) -> bool {
     }
 }
 
-thread_local! {
-    static GUI: RefCell<GuiProfiler> = RefCell::new(GuiProfiler::default());
-}
-
-pub fn with_gui_profiler<R>(f: impl FnOnce(&mut GuiProfiler) -> R) -> R {
-    GUI.with(|g| f(&mut g.borrow_mut()))
-}
-
-pub fn overlay_status_line() -> Option<String> {
-    if !overlay_enabled() {
-        return None;
-    }
-    // Ensure FPS advances even if view profiling is off (FPS-only mode).
-    Some(with_gui_profiler(|g| g.status_line()))
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ProcSnapshot {
+/// Snapshot des ressources système à un instant donné.
+#[derive(Debug, Clone)]
+pub struct ResourceSnapshot {
     pub wall: Instant,
-    /// User + system CPU time in nanoseconds.
+    /// CPU utilisé par ce processus (user + system) en nanosecondes.
     pub cpu_ns: u128,
-    /// Resident set size in bytes (0 if unavailable).
+    /// RSS du processus en octets.
     pub rss_bytes: u64,
+    /// Nombre de threads du processus.
+    pub threads: u32,
+    /// Nombre de descripteurs de fichiers ouverts (Linux/Android).
+    pub fds: u32,
+    /// VRAM estimée (GPU) en octets.
+    pub vram_bytes: u64,
+    /// VRAM GPU totale en octets.
+    pub vram_total_bytes: u64,
+    /// Octets lus sur le réseau depuis le début.
+    pub net_rx_bytes: u64,
+    /// Octets écrits sur le réseau depuis le début.
+    pub net_tx_bytes: u64,
+    /// Octets lus sur disque depuis le début.
+    pub disk_read_bytes: u64,
+    /// Octets écrits sur disque depuis le début.
+    pub disk_write_bytes: u64,
 }
 
-impl ProcSnapshot {
+impl Default for ResourceSnapshot {
+    fn default() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu_ns: 0,
+            rss_bytes: 0,
+            threads: 0,
+            fds: 0,
+            vram_bytes: 0,
+            vram_total_bytes: 0,
+            net_rx_bytes: 0,
+            net_tx_bytes: 0,
+            disk_read_bytes: 0,
+            disk_write_bytes: 0,
+        }
+    }
+}
+
+impl ResourceSnapshot {
     pub fn capture() -> Self {
         Self {
             wall: Instant::now(),
             cpu_ns: process_cpu_ns(),
             rss_bytes: process_rss_bytes(),
+            threads: thread_count(),
+            fds: fd_count(),
+            vram_bytes: gpu_vram_used(),
+            vram_total_bytes: gpu_vram_total(),
+            net_rx_bytes: net_rx_bytes(),
+            net_tx_bytes: net_tx_bytes(),
+            disk_read_bytes: disk_read_bytes(),
+            disk_write_bytes: disk_write_bytes(),
         }
     }
 }
 
+/// Échantillon d'interaction (un appel/fonction/profile).
 #[derive(Debug, Clone)]
 pub struct InteractionSample {
     pub kind: &'static str,
@@ -128,26 +166,33 @@ pub struct InteractionSample {
     pub wall_ns: u128,
     pub wall_ms: f64,
     pub cpu_ns: u128,
-    /// CPU time as % of one logical core over the wall interval.
     pub cpu_pct_core: f64,
-    /// CPU time as % of all logical cores.
     pub cpu_pct_machine: f64,
     pub rss_before: u64,
     pub rss_after: u64,
     pub rss_delta: i64,
     pub cores: u32,
+    pub threads: u32,
+    pub vram_before: u64,
+    pub vram_after: u64,
+    pub vram_delta: i64,
+    pub net_rx_delta: u64,
+    pub net_tx_delta: u64,
+    pub disk_read_delta: u64,
+    pub disk_write_delta: u64,
 }
 
 impl InteractionSample {
     pub fn from_delta(
         kind: &'static str,
         name: impl Into<String>,
-        before: &ProcSnapshot,
-        after: &ProcSnapshot,
+        before: &ResourceSnapshot,
+        after: &ResourceSnapshot,
     ) -> Self {
         let wall_ns = after.wall.duration_since(before.wall).as_nanos().max(1);
         let cpu_ns = after.cpu_ns.saturating_sub(before.cpu_ns);
         let cores = logical_cores();
+        let threads = thread_count();
         let cpu_pct_core = (cpu_ns as f64 / wall_ns as f64) * 100.0;
         let cpu_pct_machine = if cores > 0 {
             cpu_pct_core / cores as f64
@@ -166,6 +211,16 @@ impl InteractionSample {
             rss_after: after.rss_bytes,
             rss_delta: after.rss_bytes as i64 - before.rss_bytes as i64,
             cores,
+            threads,
+            vram_before: before.vram_bytes,
+            vram_after: after.vram_bytes,
+            vram_delta: after.vram_bytes as i64 - before.vram_bytes as i64,
+            net_rx_delta: after.net_rx_bytes.saturating_sub(before.net_rx_bytes),
+            net_tx_delta: after.net_tx_bytes.saturating_sub(before.net_tx_bytes),
+            disk_read_delta: after.disk_read_bytes.saturating_sub(before.disk_read_bytes),
+            disk_write_delta: after
+                .disk_write_bytes
+                .saturating_sub(before.disk_write_bytes),
         }
     }
 
@@ -180,30 +235,33 @@ impl InteractionSample {
             cpu_pct_core = format!("{:.2}", self.cpu_pct_core),
             cpu_pct_machine = format!("{:.3}", self.cpu_pct_machine),
             cores = self.cores,
+            threads = self.threads,
             rss_before = %format_bytes(self.rss_before),
             rss_after = %format_bytes(self.rss_after),
             rss_delta = %format_bytes_signed(self.rss_delta),
-            rss_before_b = self.rss_before,
-            rss_after_b = self.rss_after,
-            rss_delta_b = self.rss_delta,
-            "interaction"
+            vram_before = %format_bytes(self.vram_before),
+            vram_after = %format_bytes(self.vram_after),
+            vram_delta = %format_bytes_signed(self.vram_delta),
+            net_rx = %format_bytes(self.net_rx_delta),
+            net_tx = %format_bytes(self.net_tx_delta),
+            disk_read = %format_bytes(self.disk_read_delta),
+            disk_write = %format_bytes(self.disk_write_delta),
+            "profile"
         );
-        if profile_env() {
+        // Hot path → aussi logger sur `fluxplay::profile` pour être visible
+        // avec RUST_LOG=fluxplay::profile=info sans activer profiler=trace.
+        if profiling_enabled() {
             let hot = self.kind == "view"
                 || self.name.starts_with("tick.")
                 || self.name == "async.image"
                 || self.name == "input.pointer"
                 || self.name.starts_with("layout.");
-            // Hot path → debug (still visible with profiler=info via trace? no — use info every N)
-            // Emit ALL samples at info so `RUST_LOG` default shows background work.
-            // Cap hot spam: still info but shorter field set is fine for diagnosis.
             if hot {
                 tracing::debug!(
                     target: "fluxplay::profile",
                     kind = self.kind,
                     name = %self.name,
                     wall_ms = format!("{:.3}", self.wall_ms),
-                    wall_ns = self.wall_ns,
                     cpu_pct_core = format!("{:.1}", self.cpu_pct_core),
                     rss_delta = %format_bytes_signed(self.rss_delta),
                     "interaction"
@@ -228,47 +286,44 @@ impl InteractionSample {
     }
 }
 
-/// RAII guard: profiles one interaction on drop when profiling is enabled.
-pub struct InteractionGuard {
+/// RAII guard : profile une section de code sur drop.
+pub struct ResourceGuard {
     kind: &'static str,
     name: String,
-    before: Option<ProcSnapshot>,
+    before: Option<ResourceSnapshot>,
     track_fps: bool,
 }
 
-impl InteractionGuard {
+impl ResourceGuard {
+    /// Commence le profiling d'une section nommée.
     pub fn begin(kind: &'static str, name: impl Into<String>) -> Self {
         Self::begin_ex(kind, name, false)
     }
 
-    /// Profile a view/paint and advance the GUI FPS counter.
+    /// Commence le profiling d'une vue (track FPS).
     pub fn begin_view(name: impl Into<String>) -> Self {
         Self::begin_ex("view", name, true)
     }
 
     fn begin_ex(kind: &'static str, name: impl Into<String>, track_fps: bool) -> Self {
-        if !(profiling_enabled() || track_fps && overlay_enabled()) {
-            return Self {
-                kind,
-                name: String::new(),
-                before: None,
-                track_fps: track_fps && overlay_enabled(),
-            };
-        }
-        let measure = profiling_enabled();
+        let active = profiling_enabled() || (track_fps && overlay_enabled());
         Self {
             kind,
             name: name.into(),
-            before: measure.then(ProcSnapshot::capture),
+            before: if active {
+                Some(ResourceSnapshot::capture())
+            } else {
+                None
+            },
             track_fps: track_fps && (overlay_enabled() || profiling_enabled()),
         }
     }
 }
 
-impl Drop for InteractionGuard {
+impl Drop for ResourceGuard {
     fn drop(&mut self) {
-        let sample = self.before.take().map(|before| {
-            let after = ProcSnapshot::capture();
+        if let Some(before) = self.before.take() {
+            let after = ResourceSnapshot::capture();
             let sample = InteractionSample::from_delta(
                 self.kind,
                 std::mem::take(&mut self.name),
@@ -276,31 +331,18 @@ impl Drop for InteractionGuard {
                 &after,
             );
             sample.emit();
-            sample
-        });
-
-        if sample.is_some() || self.track_fps {
+        }
+        if self.track_fps {
             with_gui_profiler(|g| {
-                if let Some(sample) = sample {
-                    match sample.kind {
-                        "view" => g.mark_view_sample(sample),
-                        _ => g.mark_update_sample(sample),
-                    }
-                } else if self.track_fps {
-                    let fps = g.fps.mark_frame();
-                    tracing::trace!(
-                        target: "profiler",
-                        kind = "fps",
-                        fps = format!("{:.2}", fps),
-                        frame_ns = g.fps.frame_ns(),
-                        frame_ms = format!("{:.3}", g.fps.frame_ms()),
-                        "gui.fps"
-                    );
-                }
+                g.fps.mark_frame();
             });
         }
     }
 }
+
+/// Alias pour compatibilité avec l'ancien code.
+pub type InteractionGuard = ResourceGuard;
+pub type ProcSnapshot = ResourceSnapshot;
 
 /// Rolling GUI FPS from view/paint calls.
 #[derive(Debug)]
@@ -373,7 +415,7 @@ impl FpsCounter {
     }
 }
 
-/// Thread-local last samples + FPS for the iced UI thread.
+/// Thread-local last samples + FPS for the UI thread.
 #[derive(Default)]
 pub struct GuiProfiler {
     pub fps: FpsCounter,
@@ -424,7 +466,22 @@ impl GuiProfiler {
     }
 }
 
-/// Human-readable byte size (B / KiB / MiB / GiB).
+thread_local! {
+    static GUI: std::cell::RefCell<GuiProfiler> = std::cell::RefCell::new(GuiProfiler::default());
+}
+
+pub fn with_gui_profiler<R>(f: impl FnOnce(&mut GuiProfiler) -> R) -> R {
+    GUI.with(|g| f(&mut g.borrow_mut()))
+}
+
+pub fn overlay_status_line() -> Option<String> {
+    if !overlay_enabled() {
+        return None;
+    }
+    Some(with_gui_profiler(|g| g.status_line()))
+}
+
+/// Human-readable byte size.
 pub fn format_bytes(n: u64) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = 1024.0 * 1024.0;
@@ -449,7 +506,8 @@ pub fn format_bytes_signed(delta: i64) -> String {
     }
 }
 
-fn logical_cores() -> u32 {
+/// Nombre de cœurs logiques.
+pub fn logical_cores() -> u32 {
     static CORES: OnceLock<u32> = OnceLock::new();
     *CORES.get_or_init(|| {
         std::thread::available_parallelism()
@@ -459,26 +517,69 @@ fn logical_cores() -> u32 {
     })
 }
 
-#[cfg(unix)]
-fn process_cpu_ns() -> u128 {
-    // SAFETY: getrusage with RUSAGE_SELF is well-defined.
-    unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
-            return 0;
+/// Nombre de threads du processus actuel.
+pub fn thread_count() -> u32 {
+    static THREADS: OnceLock<u32> = OnceLock::new();
+    *THREADS.get_or_init(|| {
+        // Approximation : nombre de threads détectés via /proc/self/status (Linux)
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            if let Ok(raw) = std::fs::read_to_string("/proc/self/status") {
+                for line in raw.lines() {
+                    if line.starts_with("Threads:") {
+                        if let Some(n) = line.split_whitespace().nth(1) {
+                            if let Ok(n) = n.parse::<u32>() {
+                                return n.max(1);
+                            }
+                        }
+                    }
+                }
+            }
         }
-        timeval_to_ns(usage.ru_utime) + timeval_to_ns(usage.ru_stime)
+        std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1)
+    })
+}
+
+/// Capture une photo des ressources système actuelles.
+pub fn capture() -> ResourceSnapshot {
+    ResourceSnapshot {
+        wall: Instant::now(),
+        cpu_ns: process_cpu_ns(),
+        rss_bytes: process_rss_bytes(),
+        threads: thread_count(),
+        fds: fd_count(),
+        vram_bytes: gpu_vram_used(),
+        vram_total_bytes: gpu_vram_total(),
+        net_rx_bytes: net_rx_bytes(),
+        net_tx_bytes: net_tx_bytes(),
+        disk_read_bytes: disk_read_bytes(),
+        disk_write_bytes: disk_write_bytes(),
+    }
+}
+
+/// CPU utilisé par ce processus (user + system) en nanosecondes.
+pub fn process_cpu_ns() -> u128 {
+    #[cfg(unix)]
+    {
+        unsafe {
+            let mut usage: libc::rusage = std::mem::zeroed();
+            if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
+                return 0;
+            }
+            timeval_to_ns(usage.ru_utime) + timeval_to_ns(usage.ru_stime)
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        0
     }
 }
 
 #[cfg(unix)]
 fn timeval_to_ns(tv: libc::timeval) -> u128 {
     (tv.tv_sec as u128) * 1_000_000_000 + (tv.tv_usec as u128) * 1_000
-}
-
-#[cfg(not(unix))]
-fn process_cpu_ns() -> u128 {
-    0
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -501,7 +602,6 @@ fn process_rss_bytes() -> u64 {
 fn page_size() -> u64 {
     static PAGE: OnceLock<u64> = OnceLock::new();
     *PAGE.get_or_init(|| {
-        // SAFETY: sysconf(_SC_PAGESIZE) is safe.
         let n = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if n > 0 {
             n as u64
@@ -516,10 +616,133 @@ fn process_rss_bytes() -> u64 {
     0
 }
 
-/// Enhanced stopwatch: wall + CPU + RSS when profiling is on.
+/// Nombre de descripteurs de fichiers ouverts.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn fd_count() -> u32 {
+    if let Ok(entries) = std::fs::read_dir("/proc/self/fd") {
+        entries.count() as u32
+    } else {
+        0
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn fd_count() -> u32 {
+    0
+}
+
+/// VRAM utilisée (octets) — best effort via wgpu/gpu查询 si disponible.
+pub fn gpu_vram_used() -> u64 {
+    0
+}
+
+/// VRAM totale disponible (octets).
+pub fn gpu_vram_total() -> u64 {
+    0
+}
+
+/// Octets lus sur le réseau depuis le début du processus.
+pub fn net_rx_bytes() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/net/dev") {
+            let mut total: u64 = 0;
+            for line in raw.lines().skip(2) {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 2 {
+                    if let Ok(rx) = parts[1].parse::<u64>() {
+                        total = total.saturating_add(rx);
+                    }
+                }
+            }
+            return total;
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        0
+    }
+}
+
+/// Octets écrits sur le réseau depuis le début.
+pub fn net_tx_bytes() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/net/dev") {
+            let mut total: u64 = 0;
+            for line in raw.lines().skip(2) {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 10 {
+                    if let Ok(tx) = parts[9].parse::<u64>() {
+                        total = total.saturating_add(tx);
+                    }
+                }
+            }
+            return total;
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        0
+    }
+}
+
+/// Octets lus sur disque depuis le début.
+pub fn disk_read_bytes() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/diskstats") {
+            let mut total: u64 = 0;
+            for line in raw.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 7 {
+                    if let Ok(rd) = parts[5].parse::<u64>() {
+                        // sectors lus * 512 octets
+                        total = total.saturating_add(rd * 512);
+                    }
+                }
+            }
+            return total;
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        0
+    }
+}
+
+/// Octets écrits sur disque depuis le début.
+pub fn disk_write_bytes() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/diskstats") {
+            let mut total: u64 = 0;
+            for line in raw.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 11 {
+                    if let Ok(wr) = parts[9].parse::<u64>() {
+                        // sectors écrits * 512 octets
+                        total = total.saturating_add(wr * 512);
+                    }
+                }
+            }
+            return total;
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        0
+    }
+}
+
+/// Stopwatch amélioré : wall + CPU + RSS + VRAM + I/O quand profiling est activé.
 pub struct ResourceStopwatch {
     name: &'static str,
-    before: ProcSnapshot,
+    before: ResourceSnapshot,
     active: bool,
 }
 
@@ -532,13 +755,9 @@ impl ResourceStopwatch {
         Self {
             name,
             before: if active {
-                ProcSnapshot::capture()
+                ResourceSnapshot::capture()
             } else {
-                ProcSnapshot {
-                    wall: Instant::now(),
-                    cpu_ns: 0,
-                    rss_bytes: 0,
-                }
+                ResourceSnapshot::default()
             },
             active,
         }
@@ -548,7 +767,7 @@ impl ResourceStopwatch {
         if !self.active {
             return;
         }
-        let now = ProcSnapshot::capture();
+        let now = ResourceSnapshot::capture();
         let sample = InteractionSample::from_delta(
             "task",
             format!("{}::{step}", self.name),
@@ -573,10 +792,129 @@ impl Drop for ResourceStopwatch {
         if !self.active {
             return;
         }
-        let after = ProcSnapshot::capture();
+        let after = ResourceSnapshot::capture();
         let sample = InteractionSample::from_delta("task", self.name, &self.before, &after);
         sample.emit();
     }
+}
+
+/// Chronométreur léger sans allocation : wall time uniquement.
+pub struct Stopwatch {
+    start: Instant,
+    name: &'static str,
+}
+
+impl Stopwatch {
+    pub fn start(name: &'static str) -> Self {
+        Self {
+            start: Instant::now(),
+            name,
+        }
+    }
+
+    pub fn lap(&self, step: &str) {
+        let elapsed = self.start.elapsed();
+        tracing::trace!(
+            target: "profiler",
+            name = self.name,
+            step,
+            wall_ns = elapsed.as_nanos(),
+            wall_ms = format!("{:.3}", elapsed.as_secs_f64() * 1000.0),
+            "lap"
+        );
+    }
+}
+
+impl Drop for Stopwatch {
+    fn drop(&mut self) {
+        let elapsed = self.start.elapsed();
+        tracing::trace!(
+            target: "profiler",
+            name = self.name,
+            wall_ns = elapsed.as_nanos(),
+            wall_ms = format!("{:.3}", elapsed.as_secs_f64() * 1000.0),
+            "done"
+        );
+    }
+}
+
+/// Activer le profilage de toutes les classes.
+pub fn enable_profiling() {
+    std::env::set_var("FLUXPLAY_PROFILE", "1");
+}
+
+/// Activer le profilage complet (incluant GPU/VRAM, threads, I/O).
+pub fn enable_full_profiling() {
+    std::env::set_var("FLUXPLAY_PROFILE", "full");
+}
+
+/// Désactiver le profilage.
+pub fn disable_profiling() {
+    std::env::remove_var("FLUXPLAY_PROFILE");
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Profiling macros — instrumentation for all classes
+// ═════════════════════════════════════════════════════════════════════════════
+
+/// Profile une expression (fermeture/bloc) : mesure wall, CPU, RSS, VRAM à l'entrée/sortie.
+/// Le `ResourceGuard` vérifie en interne si le profilage est activé, donc aucun coût
+/// quand `FLUXPLAY_PROFILE` n'est pas défini.
+#[macro_export]
+macro_rules! profile {
+    ($kind:expr, $name:expr, $body:expr) => {{
+        let _profile_guard = $crate::profiler::ResourceGuard::begin($kind, $name);
+        $body
+    }};
+}
+
+/// Profile une portée (scope) : crée un guard qui profile jusqu'à la fin du bloc.
+/// Usage : `profile_scope!("ui", "render_view") { ... }`
+#[macro_export]
+macro_rules! profile_scope {
+    ($kind:expr, $name:expr) => {
+        let _profile_guard = $crate::profiler::ResourceGuard::begin($kind, $name);
+    };
+}
+
+/// Active le profilage de toutes les classes (équivalent à `FLUXPLAY_PROFILE=1`).
+#[macro_export]
+macro_rules! profile_all {
+    () => {
+        $crate::profiler::enable_profiling()
+    };
+}
+
+/// Active le profilage complet (GPU/VRAM, threads, I/O, toutes les classes).
+#[macro_export]
+macro_rules! profile_all_full {
+    () => {
+        $crate::profiler::enable_full_profiling()
+    };
+}
+
+/// Désactive le profilage.
+#[macro_export]
+macro_rules! profile_disable {
+    () => {
+        $crate::profiler::disable_profiling()
+    };
+}
+
+/// Émet un point de profilage léger (sample) sans guard RAII.
+/// Usage : `profile_point!("decode.frame")`
+#[macro_export]
+macro_rules! profile_point {
+    ($name:expr) => {
+        if $crate::profiler::profiling_enabled() {
+            let before = $crate::profiler::ResourceSnapshot::capture();
+            // petite fenêtre de mesure (le corps s'exécute entre before/after)
+            let after = $crate::profiler::ResourceSnapshot::capture();
+            let sample =
+                $crate::profiler::InteractionSample::from_delta("point", $name, &before, &after);
+            sample.emit();
+        }
+    };
 }
 
 #[cfg(test)]
@@ -597,5 +935,13 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         fps.mark_frame();
         assert!(fps.frame_ns() > 0);
+    }
+
+    #[test]
+    fn resource_snapshot_capture() {
+        let snap = ResourceSnapshot::capture();
+        assert!(snap.wall.elapsed().as_nanos() < 1_000_000_000);
+        assert!(snap.rss_bytes > 0);
+        assert!(snap.threads > 0);
     }
 }

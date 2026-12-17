@@ -17,6 +17,7 @@ use crate::video_frame::{
     video_stage, video_stage_ready, ColorMatrix, FrameData, GpuFrame, PixelLayout, SlotRelease,
     VideoFrame,
 };
+use fluxplay_core::profile_scope;
 
 /// Zero-copy slots: last published, UI copies in flight, one being written.
 const GPU_SLOTS: usize = 4;
@@ -47,6 +48,7 @@ pub struct FfmpegPump {
 
 impl FfmpegPump {
     pub fn start(ff: Arc<LibFfmpeg>) -> Self {
+        profile_scope!("fluxplay_player::ffmpeg_pump", "start");
         let stop = Arc::new(AtomicBool::new(false));
         let want_w = Arc::new(AtomicU32::new(1280));
         let want_h = Arc::new(AtomicU32::new(720));
@@ -246,6 +248,7 @@ impl FfmpegPump {
     /// Arrête le pump et consume self. À appeler **avant** de drop `LibFfmpeg`.
     #[allow(dead_code)] // public API; NativePlayer::stop uses Drop instead
     pub fn stop(mut self) {
+        profile_scope!("fluxplay_player::ffmpeg_pump", "stop");
         self.stop_inner();
         // self est droppé en fin de fonction → Drop::drop ré-appelle stop_inner()
         // mais self.join est déjà None, donc c'est un no-op.
@@ -256,6 +259,7 @@ impl FfmpegPump {
     }
 
     pub fn take_frame(&self) -> Option<VideoFrame> {
+        profile_scope!("fluxplay_player::ffmpeg_pump", "take_frame");
         let slot = self.latest.lock().ok()?.take()?;
         self.consumed.store(slot.gen, Ordering::Release);
         Some(slot.frame)

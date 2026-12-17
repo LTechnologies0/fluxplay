@@ -7,8 +7,8 @@
 //! - **INFO** — milestones
 //! - **WARN** — recoverable failures
 //! - **ERROR** — hard failures
-
-/// EnvFilter default when `RUST_LOG` is unset.
+//!
+//! EnvFilter default when `RUST_LOG` is unset.
 /// Keep hot paths quiet — enable `FLUXPLAY_PROFILE=1` / `profiler=info` when measuring.
 ///
 /// Verbose native backends (libmpv / libav*):
@@ -87,20 +87,6 @@ macro_rules! profiler {
     };
 }
 
-/// Enter a named profiler span for the rest of the scope.
-#[macro_export]
-macro_rules! profile_scope {
-    ($name:expr) => {
-        let _fluxplay_profile_guard = ::tracing::span!(
-            target: "profiler",
-            ::tracing::Level::TRACE,
-            "profile",
-            name = $name
-        )
-        .entered();
-    };
-}
-
 /// Instant elapsed helper for ad-hoc profiler logs (wall + CPU + RSS when enabled).
 pub struct Stopwatch {
     inner: crate::profiler::ResourceStopwatch,
@@ -117,3 +103,11 @@ impl Stopwatch {
         self.inner.lap(step);
     }
 }
+
+/// Re-export profiler items for convenience.
+pub use crate::profiler::{
+    disable_profiling, enable_full_profiling, enable_profiling, format_bytes, format_bytes_signed,
+    profile_class, profile_class_enabled, profile_start, profiling_enabled, profiling_full,
+    FpsCounter, GuiProfiler, InteractionGuard, InteractionSample, ProcSnapshot, ResourceGuard,
+    ResourceSnapshot, ResourceStopwatch,
+};

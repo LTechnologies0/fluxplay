@@ -8,6 +8,8 @@ use jni::JNIEnv;
 use jni::JavaVM;
 use tracing::{debug, error, info, warn};
 
+use fluxplay_core::profile_scope;
+
 const FLUXPLAY_ACTIVITY_JNI: &str = "app/fluxplay/android/FluxPlayNativeActivity";
 const FLUXPLAY_ACTIVITY_DOT: &str = "app.fluxplay.android.FluxPlayNativeActivity";
 
@@ -60,6 +62,7 @@ fn fluxplay_activity_class<'a>(
 
 /// Toggle Activity window keep-screen-on (playback) via FluxPlayNativeActivity.
 pub fn set_keep_screen_on(enable: bool) {
+    profile_scope!("fluxplay::android_intent", "set_keep_screen_on");
     let ctx = ndk_context::android_context();
     let Ok(vm) = (unsafe { JavaVM::from_raw(ctx.vm().cast()) }) else {
         return;
@@ -90,6 +93,7 @@ pub fn set_keep_screen_on(enable: bool) {
 
 /// Launch ACTION_VIEW for `url`. When `mime` is `Some`, uses `setDataAndType`.
 pub fn open_url(url: &str, mime: Option<&str>) -> Result<(), String> {
+    profile_scope!("fluxplay::android_intent", "open_url");
     // External players ignore app SOCKS / WireGuard — refuse unless explicitly allowed.
     let tunnel_up = crate::wg_tunnel::tunnel_is_up() || fluxplay_providers::socks_proxy().is_some();
     if tunnel_up {
@@ -138,6 +142,7 @@ pub fn open_url(url: &str, mime: Option<&str>) -> Result<(), String> {
 
 /// Launch the platform player / chooser for a stream URL (`video/*`).
 pub fn open_stream_url(url: &str) -> Result<(), String> {
+    profile_scope!("fluxplay::android_intent", "open_stream_url");
     open_url(url, Some("video/*"))
 }
 

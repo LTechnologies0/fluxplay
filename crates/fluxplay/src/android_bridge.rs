@@ -17,6 +17,8 @@ use jni::JavaVM;
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 
+use fluxplay_core::profile_scope;
+
 static SAF_PENDING: AtomicBool = AtomicBool::new(false);
 /// Cached chrome inset (f32 bits) — skip JNI when unchanged.
 static LAST_CHROME_INSET_BITS: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -289,6 +291,7 @@ struct SurfaceStateJson {
 
 /// Full device caps for quality matrix (Phases B–C).
 pub fn poll_android_device_caps() -> Option<fluxplay_player::AndroidDeviceCaps> {
+    profile_scope!("fluxplay::android_bridge", "poll_android_device_caps");
     let path = device_caps_path()?;
     let text = std::fs::read_to_string(&path).ok()?;
     let caps: DeviceCapsJson = serde_json::from_str(&text).ok()?;
@@ -320,6 +323,7 @@ pub fn poll_android_device_caps() -> Option<fluxplay_player::AndroidDeviceCaps> 
 
 /// Best-effort SoC / GPU label from Java `device_caps.json` (written at Activity start).
 pub fn poll_device_gpu() -> Option<(String, fluxplay_core::models::GpuTier)> {
+    profile_scope!("fluxplay::android_bridge", "poll_device_gpu");
     let caps = poll_android_device_caps()?;
     let mut parts: Vec<String> = Vec::new();
     for s in [
@@ -344,6 +348,7 @@ pub fn poll_device_gpu() -> Option<(String, fluxplay_core::models::GpuTier)> {
 }
 
 pub fn set_video_surface_visible(visible: bool) {
+    profile_scope!("fluxplay::android_bridge", "set_video_surface_visible");
     ensure_ffmpeg_java_vm();
     call_static_void_bool("setVideoSurfaceVisible", visible);
 }
@@ -406,6 +411,7 @@ pub struct SurfaceState {
 }
 
 pub fn poll_surface_state() -> SurfaceState {
+    profile_scope!("fluxplay::android_bridge", "poll_surface_state");
     // Prefer JNI — avoid reading surface_state.json every PlayerTick (I/O stutter).
     let mut st = SurfaceState {
         ready: call_static_bool("isVideoSurfaceReady"),
@@ -434,6 +440,7 @@ pub fn poll_surface_state() -> SurfaceState {
 }
 
 pub fn is_video_surface_ready() -> bool {
+    profile_scope!("fluxplay::android_bridge", "is_video_surface_ready");
     // Trust live JNI only. Stale surface_state.json ready=true after GONE/destroy
     // made bind "succeed" the wait then fail acquire in ~1ms (Pixel Soft black path).
     if vm_activity().is_some() {

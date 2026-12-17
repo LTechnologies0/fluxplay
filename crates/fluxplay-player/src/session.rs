@@ -359,8 +359,8 @@ fn track_is_lang(track: &crate::MediaTrack, lang: &str) -> bool {
     if !code.is_empty() && audio_codes_match(want, code) {
         return true;
     }
-    let label = track.label.to_ascii_lowercase();
     // VOSTFR is a subtitle convention, not a French audio dub.
+    let label = track.label.to_ascii_lowercase();
     if label.contains("vostfr") || label.contains("vost") {
         return false;
     }
