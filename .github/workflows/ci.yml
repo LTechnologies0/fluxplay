@@ -20,7 +20,7 @@ jobs:
         with:
           components: rustfmt
       - name: cargo fmt --check (workspace)
-        run: cargo +stable fmt --check --workspace
+        run: cargo +stable fmt --all -- --check
 
   # ── Linux (cible principale) : check, clippy strict, tests ─────────────────
   linux:
