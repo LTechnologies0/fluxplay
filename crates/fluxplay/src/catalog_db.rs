@@ -358,14 +358,24 @@ impl CatalogDb {
         {
             let mut keep = tx.prepare("INSERT OR IGNORE INTO _keep_ch(id) VALUES(?1)")?;
             let mut stmt = tx.prepare(
-                "INSERT INTO channels (source_id, id, payload, name) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(source_id, id) DO UPDATE SET payload=excluded.payload, name=excluded.name",
+                "INSERT INTO channels (source_id, id, payload, name, poster, category_id, stream_url)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(source_id, id) DO UPDATE SET payload=excluded.payload, name=excluded.name,
+                 poster=excluded.poster, category_id=excluded.category_id, stream_url=excluded.stream_url",
             )?;
             for chunk in merged.channels.chunks(DEFAULT_CHUNK) {
                 for ch in chunk {
                     let payload = serde_json::to_string(ch).unwrap_or_default();
                     keep.execute(params![ch.id])?;
-                    stmt.execute(params![sid, ch.id, payload, ch.name])?;
+                    stmt.execute(params![
+                        sid,
+                        ch.id,
+                        payload,
+                        ch.name,
+                        ch.logo,
+                        ch.group,
+                        ch.stream_url,
+                    ])?;
                 }
                 if let Some(p) = progress {
                     p.add_done(chunk.len() as u64);
@@ -375,15 +385,16 @@ impl CatalogDb {
         {
             let mut keep = tx.prepare("INSERT OR IGNORE INTO _keep_vod(id) VALUES(?1)")?;
             let mut stmt = tx.prepare(
-                "INSERT INTO vod (source_id, id, payload, name, year, genre, category_id, meta_ok)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-                 ON CONFLICT(source_id, id) DO UPDATE SET
+                "INSERT INTO vod (source_id, id, payload, name, year, genre, category_id, meta_ok, poster)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                  ON CONFLICT(source_id, id) DO UPDATE SET
                    payload=excluded.payload,
                    name=excluded.name,
                    year=excluded.year,
                    genre=excluded.genre,
                    category_id=excluded.category_id,
-                   meta_ok=excluded.meta_ok",
+                   meta_ok=excluded.meta_ok,
+                   poster=excluded.poster",
             )?;
             for chunk in merged.vod.chunks(DEFAULT_CHUNK) {
                 for v in chunk {
@@ -398,7 +409,8 @@ impl CatalogDb {
                         v.year,
                         v.genre,
                         v.category_id,
-                        meta_ok
+                        meta_ok,
+                        v.poster,
                     ])?;
                 }
                 if let Some(p) = progress {
@@ -409,15 +421,16 @@ impl CatalogDb {
         {
             let mut keep = tx.prepare("INSERT OR IGNORE INTO _keep_ser(id) VALUES(?1)")?;
             let mut stmt = tx.prepare(
-                "INSERT INTO series (source_id, id, payload, name, year, genre, category_id, meta_ok)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-                 ON CONFLICT(source_id, id) DO UPDATE SET
+                "INSERT INTO series (source_id, id, payload, name, year, genre, category_id, meta_ok, poster)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                  ON CONFLICT(source_id, id) DO UPDATE SET
                    payload=excluded.payload,
                    name=excluded.name,
                    year=excluded.year,
                    genre=excluded.genre,
                    category_id=excluded.category_id,
-                   meta_ok=excluded.meta_ok",
+                   meta_ok=excluded.meta_ok,
+                   poster=excluded.poster",
             )?;
             for chunk in merged.series.chunks(DEFAULT_CHUNK) {
                 for s in chunk {
@@ -432,7 +445,8 @@ impl CatalogDb {
                         s.year,
                         s.genre,
                         s.category_id,
-                        meta_ok
+                        meta_ok,
+                        s.cover,
                     ])?;
                 }
                 if let Some(p) = progress {
@@ -795,6 +809,181 @@ impl CatalogDb {
             }
         }
         Ok(())
+    }
+
+    /// Lightweight bundle load: reads only id/name/poster/category_id (and
+    /// stream_url for channels) without parsing the full JSON payload. Used by
+    /// the browse/mosaic UI where full metadata (plot, cast, seasons, …) is not
+    /// needed until the viewer opens a detail view.
+    fn load_bundle_light_from_conn(
+        conn: &Connection,
+        source_id: Uuid,
+        bundle: &mut PlaylistBundle,
+        parts: CatalogParts,
+    ) -> rusqlite::Result<()> {
+        {
+            // Categories need no payload — already id/name/content columns.
+            let mut stmt = conn.prepare("SELECT source_id, id, name, content FROM categories")?;
+            let rows = stmt.query_map([], |row| {
+                let content: String = row.get(3)?;
+                let row_source: String = row.get(0)?;
+                Ok(Category {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    content: match content.as_str() {
+                        "vod" => ContentKind::Vod,
+                        "series" => ContentKind::Series,
+                        _ => ContentKind::Live,
+                    },
+                    source_id: Uuid::parse_str(&row_source).ok().or(Some(source_id)),
+                })
+            })?;
+            for r in rows.flatten() {
+                bundle.categories.push(r);
+            }
+        }
+        if parts.channels {
+            // Read only id/name/poster/category_id/stream_url — no JSON parse.
+            let mut stmt =
+                conn.prepare("SELECT id, name, poster, category_id, stream_url FROM channels")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(Channel {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    stream_url: row.get(4)?,
+                    logo: row.get(2)?,
+                    group: row.get(3)?,
+                    tvg_id: None,
+                    tvg_name: None,
+                    tvg_logo: None,
+                    epg_channel_id: None,
+                    scheme: None,
+                    source_id: Some(source_id),
+                    kind: ContentKind::Live,
+                    catchup: None,
+                })
+            })?;
+            for r in rows.flatten() {
+                bundle.channels.push(r);
+            }
+        }
+        if parts.vod {
+            let mut stmt =
+                conn.prepare("SELECT id, name, stream_url, poster, category_id FROM vod")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(VodItem {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    stream_url: row.get(2)?,
+                    poster: row.get(3)?,
+                    category_id: row.get(4)?,
+                    ..VodItem {
+                        id: String::new(),
+                        name: String::new(),
+                        stream_url: String::new(),
+                        poster: None,
+                        plot: None,
+                        year: None,
+                        rating: None,
+                        genre: None,
+                        imdb_id: None,
+                        actors: None,
+                        director: None,
+                        writer: None,
+                        runtime: None,
+                        rated: None,
+                        awards: None,
+                        language: None,
+                        country: None,
+                        category_id: None,
+                        added: None,
+                        backdrop: None,
+                        trailer: None,
+                        keywords: None,
+                        production_companies: None,
+                        collection: None,
+                        imdb_votes: None,
+                        source_id: Some(source_id),
+                    }
+                })
+            })?;
+            for raw in rows.flatten() {
+                bundle.vod.push(raw);
+            }
+        }
+        if parts.series {
+            let mut stmt = conn.prepare("SELECT id, name, poster, category_id FROM series")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(SeriesItem {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    cover: row.get(2)?,
+                    category_id: row.get(3)?,
+                    ..SeriesItem {
+                        id: String::new(),
+                        name: String::new(),
+                        cover: None,
+                        banner: None,
+                        plot: None,
+                        year: None,
+                        rating: None,
+                        genre: None,
+                        imdb_id: None,
+                        actors: None,
+                        director: None,
+                        writer: None,
+                        runtime: None,
+                        rated: None,
+                        awards: None,
+                        language: None,
+                        country: None,
+                        category_id: None,
+                        added: None,
+                        backdrop: None,
+                        trailer: None,
+                        keywords: None,
+                        production_companies: None,
+                        collection: None,
+                        imdb_votes: None,
+                        seasons: Vec::new(),
+                        source_id: Some(source_id),
+                        seasons_count: None,
+                        episodes_count: None,
+                        status: None,
+                    }
+                })
+            })?;
+            for raw in rows.flatten() {
+                bundle.series.push(raw);
+            }
+        }
+        Ok(())
+    }
+
+    /// Load only id/name/poster/category_id (no JSON payload parsing) for the
+    /// browse/mosaic UI. Full metadata is fetched on-demand via
+    /// [`payload_by_id`] when the viewer opens a detail view.
+    pub fn load_bundle_light(
+        &self,
+        ids: &[Uuid],
+        parts: CatalogParts,
+    ) -> rusqlite::Result<PlaylistBundle> {
+        let _prof = fluxplay_core::Stopwatch::start("catalog_load_bundle_light");
+        let mut bundle = PlaylistBundle::default();
+        for &id in ids {
+            let Ok(conn) = self.conn(id) else {
+                continue;
+            };
+            Self::load_bundle_light_from_conn(conn, id, &mut bundle, parts)?;
+        }
+        info!(
+            categories = bundle.categories.len(),
+            channels = bundle.channels.len(),
+            vod = bundle.vod.len(),
+            series = bundle.series.len(),
+            "catalog load_bundle_light"
+        );
+        Ok(bundle)
     }
 
     /// `(source_id, id)` pairs only: the browse index maps them to rows
@@ -1521,6 +1710,18 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     );
     let _ = conn.execute(
         "ALTER TABLE series ADD COLUMN meta_ok INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    // Columns added in later revisions — poster/category_id pre-extracted from
+    // JSON payload so the browse/mosaic never needs to parse the full JSON blob.
+    let _ = conn.execute("ALTER TABLE channels ADD COLUMN poster TEXT", []);
+    let _ = conn.execute("ALTER TABLE channels ADD COLUMN category_id TEXT", []);
+    let _ = conn.execute("ALTER TABLE channels ADD COLUMN stream_url TEXT", []);
+    let _ = conn.execute("ALTER TABLE vod ADD COLUMN poster TEXT", []);
+    let _ = conn.execute("ALTER TABLE vod ADD COLUMN stream_url TEXT", []);
+    let _ = conn.execute("ALTER TABLE series ADD COLUMN poster TEXT", []);
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_channels_cat ON channels(category_id)",
         [],
     );
     conn.execute_batch(
