@@ -2,6 +2,7 @@
 //! plus optional CLI mpv/ffplay fallback.
 //! Inspired by IPTVnator embedded MPV and Kodi's FFmpeg pipeline.
 
+#[allow(unused_imports)]
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -923,6 +924,7 @@ impl NativePlayer {
         };
     }
     #[allow(dead_code)]
+    #[allow(clippy::bool_comparison)]
     fn using_ffplay_cli(&self) -> bool {
         if self.backend != Some(BackendId::Ffmpeg) || self.child.is_none() {
             return false;
@@ -1748,12 +1750,12 @@ impl NativePlayer {
     /// the previous list instead of painting an empty menu for one frame.
     /// Also `None` when no native backend is available (no mpv/ffmpeg embed).
     #[allow(dead_code)]
-    pub fn tracks_polled(&self, kind: &str) -> Option<Vec<MediaTrack>> {
+    pub fn tracks_polled(&self, _kind: &str) -> Option<Vec<MediaTrack>> {
         #[cfg(all(feature = "native-mpv", fluxplay_has_libmpv))]
         {
             if self.libmpv.is_some() {
                 let mpv = self.try_lock_mpv()?;
-                return Some(read_mpv_tracks(&mpv, kind));
+                return Some(read_mpv_tracks(&mpv, _kind));
             }
         }
         // Pas de backend natif disponible, ou lock occupé : garder l'ancien cache.
