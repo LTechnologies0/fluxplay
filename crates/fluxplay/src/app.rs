@@ -369,6 +369,10 @@ struct FluxPlay {
     #[allow(dead_code)]
     list_limit: usize,
     images: crate::images::ImageCache,
+    /// Memoized poster captions so `poster_caption` is not recomputed for
+    /// every visible item on every view frame. Keyed by `"{source_id}|{id}"`.
+    /// Cleared when the bundle is replaced (`apply_bundle_cache`).
+    poster_caption_cache: std::cell::RefCell<std::collections::HashMap<String, String>>,
     catalog_db: Option<crate::catalog_db::CatalogDb>,
     autoplay_done: bool,
     main_id: Option<window::Id>,
@@ -514,8 +518,9 @@ struct FluxPlay {
     remote_qr_side: f32,
     /// After a portal 429, film metadata waits so series pages can load.
     /// Real portal shelves for a film title, so a 4K / VOST copy can show
-    /// the category of its other entry. Empty until the film grid is open.
-    vod_shelf_by_title: std::collections::HashMap<String, String>,
+    /// the category of its other entry. Keyed by `(source_id, shelf_key)` —
+    /// the same title on two panels is a different row.
+    vod_shelf_by_title: std::collections::HashMap<(Option<uuid::Uuid>, String), String>,
     /// Cached hardware probe (monitor + GPU).
     display_probe: DisplayProbe,
     display_probe_at: std::time::Instant,
@@ -1279,6 +1284,7 @@ impl FluxPlay {
             cat_filter: String::new(),
             list_limit: LIST_PAGE,
             images: crate::images::ImageCache::default(),
+            poster_caption_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
             catalog_db,
             autoplay_done: false,
             main_id,
@@ -3268,10 +3274,10 @@ impl FluxPlay {
                 }
                 let mut tasks = vec![self.snap_browse_scroll_task(), self.snap_cat_scroll_task()];
                 let parts = self.parts_for_tab();
-                // Reload from SQLite if the part set changed OR needed data is missing.
-                // Rebuild browse index from RAM bundle otherwise — avoids redundant
-                // 300–450 ms SQLite reads on tab switch when data is already loaded.
-                if self.catalog_parts != parts || self.slice_missing(parts) {
+                // Reload from SQLite only if needed data is missing from RAM.
+                // catalog_parts is now only a hint for settings/cinema tabs;
+                // data is never cleared between tabs, so no redundant reloads.
+                if self.slice_missing(parts) {
                     tasks.push(self.load_catalog_task(parts));
                 } else {
                     tasks.push(self.rebuild_browse_index());
@@ -4725,8 +4731,23 @@ impl FluxPlay {
             Message::CaptionLoaded(rows) => {
                 self.age_lookup_busy = false;
                 let mut changed = false;
+                let mut keys_to_clear: Vec<String> = Vec::new();
                 for row in rows {
                     changed |= self.apply_poster_caption(&row);
+                    keys_to_clear.push(format!(
+                        "{}|{}",
+                        row.source_id
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| "__none__".to_string()),
+                        row.id
+                    ));
+                }
+                // Invalider seulement les entrées dont le caption a changé.
+                if changed {
+                    let mut cache = self.poster_caption_cache.borrow_mut();
+                    for key in keys_to_clear {
+                        cache.remove(&key);
+                    }
                 }
                 let more = self.queue_visible_ages();
                 if changed && self.age_filter_on() {
@@ -6417,12 +6438,6 @@ impl FluxPlay {
                             )
                         };
                         let mut tasks = vec![self.rebuild_browse_index()];
-                        // Preload remaining rows in background so the UI stays responsive;
-                        // only preload on the first full load (gen == 1) to avoid refetching
-                        // on every tab switch.
-                        if gen == 1 {
-                            tasks.push(self.preload_catalog_rest(parts));
-                        }
                         if sync_fresh && std::env::var_os("FLUXPLAY_AUTO_URL").is_none() {
                             tasks.push(self.after_catalog_ready_tasks());
                         } else {
@@ -6587,6 +6602,8 @@ impl FluxPlay {
                 ]);
             }
             Message::MetaEnriched { series, vod } => {
+                // Collect cache keys to invalidate after patches are applied.
+                let mut keys_to_clear: Vec<String> = Vec::new();
                 for (id, source_id, patch) in series {
                     if let Some(item) = series_pos(&self.bundle.series, &id, source_id)
                         .and_then(|i| self.bundle.series.get_mut(i))
@@ -6602,6 +6619,13 @@ impl FluxPlay {
                             }
                         }
                     }
+                    keys_to_clear.push(format!(
+                        "{}|{}",
+                        source_id
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| "__none__".to_string()),
+                        id
+                    ));
                 }
                 for (id, source_id, patch) in vod {
                     if let Some(item) = vod_pos(&self.bundle.vod, &id, source_id)
@@ -6618,7 +6642,20 @@ impl FluxPlay {
                             }
                         }
                     }
+                    keys_to_clear.push(format!(
+                        "{}|{}",
+                        source_id
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| "__none__".to_string()),
+                        id
+                    ));
                 }
+                // Invalider seulement les entrées dont les métadonnées ont changé.
+                let mut cache = self.poster_caption_cache.borrow_mut();
+                for key in keys_to_clear {
+                    cache.remove(&key);
+                }
+                drop(cache);
                 // Refresh open series detail if it was enriched.
                 if let Some(detail) = &self.series_detail {
                     if let Some(updated) =
@@ -8088,30 +8125,31 @@ impl FluxPlay {
         if !self.vod_shelf_by_title.is_empty() {
             return;
         }
-        let mut captions: std::collections::HashMap<String, String> =
+        let mut captions: std::collections::HashMap<(Option<uuid::Uuid>, String), String> =
             std::collections::HashMap::new();
         for cat in &self.bundle.categories {
             if cat.content != ContentKind::Vod {
                 continue;
             }
             if let Some(caption) = shelf_caption(&cat.name) {
-                captions.insert(cat.id.clone(), caption);
+                captions.insert((cat.source_id, cat.id.clone()), caption);
             }
         }
-        let mut grouped: std::collections::HashMap<String, Vec<String>> =
+        let mut grouped: std::collections::HashMap<(Option<uuid::Uuid>, String), Vec<String>> =
             std::collections::HashMap::new();
         for vod in &self.bundle.vod {
             let Some(id) = vod.category_id.as_deref() else {
                 continue;
             };
-            let Some(caption) = captions.get(id) else {
+            let Some(caption) = captions.get(&(vod.source_id, id.to_string())) else {
                 continue;
             };
             let key = film_shelf_key(&vod.name);
             if key.len() < 6 {
                 continue;
             }
-            let entry = grouped.entry(key).or_default();
+            let shelf_key = (vod.source_id, key.clone());
+            let entry = grouped.entry(shelf_key).or_default();
             if entry.iter().any(|e| e == caption) || entry.len() >= 2 {
                 continue;
             }
@@ -8119,14 +8157,17 @@ impl FluxPlay {
         }
         self.vod_shelf_by_title = grouped
             .into_iter()
-            .map(|(k, v)| (k, v.join(" · ")))
+            .map(|((src, k), v)| ((src, k), v.join(" · ")))
             .collect();
     }
 
     /// Two lines under a poster: `année · âge` (the year first), then the subject
     /// categories. A shelf named only « Films » or « Films 4K » is not a category.
+    #[allow(clippy::too_many_arguments)]
     fn poster_caption(
         &self,
+        source_id: Option<&uuid::Uuid>,
+        id: &str,
         year: Option<&str>,
         genre: Option<&str>,
         rated: Option<&str>,
@@ -8134,6 +8175,19 @@ impl FluxPlay {
         name: &str,
     ) -> String {
         profile_scope!("app", "poster_caption");
+        let key = format!(
+            "{}|{}",
+            source_id
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "__none__".to_string()),
+            id
+        );
+        {
+            let cache = self.poster_caption_cache.borrow();
+            if let Some(cached) = cache.get(&key) {
+                return cached.clone();
+            }
+        }
         let year = crate::metadata::fmt_year(year);
         let age = self.resolved_age_label(rated, genre, category_id, name);
         let facts = match (year, age) {
@@ -8144,17 +8198,21 @@ impl FluxPlay {
         };
         let mut cats = self.category_line(genre, category_id);
         if cats.is_empty() {
-            let key = film_shelf_key(name);
-            if let Some(extra) = self.vod_shelf_by_title.get(&key) {
-                cats = extra.clone();
+            let shelf_key = film_shelf_key(name);
+            if let Some(sid) = source_id {
+                if let Some(extra) = self.vod_shelf_by_title.get(&(Some(*sid), shelf_key)) {
+                    cats = extra.clone();
+                }
             }
         }
-        match (facts, cats.is_empty()) {
+        let caption = match (facts, cats.is_empty()) {
             (Some(f), true) => f,
             (Some(f), false) => format!("{f}\n{cats}"),
             (None, false) => cats,
             (None, true) => String::new(),
-        }
+        };
+        self.poster_caption_cache.borrow_mut().insert(key, caption.clone());
+        caption
     }
 
     fn category_line(&self, genre: Option<&str>, category_id: Option<&str>) -> String {
@@ -11002,12 +11060,13 @@ impl FluxPlay {
         Task::perform(
             async move {
                 crate::async_jobs::run_blocking(move || {
-                    // First page loads fast (1000 rows) to show the UI immediately;
-                    // the rest is preloaded in the background via preload_catalog_rest.
+                    // Load ALL rows for the requested parts — SQLite is local
+                    // (WAL + 20MB page cache) so a full read is a few ms and
+                    // no tab ever stays half-empty.
                     crate::catalog_db::load_bundle_light_parts_blocking(
                         &ids,
                         parts,
-                        Some(1000),
+                        None,
                         None,
                     )
                 })
@@ -11020,6 +11079,8 @@ impl FluxPlay {
 
     /// Preload remaining catalogue rows in the background after the first page
     /// is already shown, so the UI stays responsive on large catalogues.
+    /// Kept for potential manual calls; `load_catalog_task` now loads everything.
+    #[allow(dead_code)]
     fn preload_catalog_rest(&mut self, parts: crate::catalog_db::CatalogParts) -> Task<Message> {
         profile_scope!("app", "preload_catalog_rest");
         let ids: Vec<Uuid> = self
@@ -11032,12 +11093,12 @@ impl FluxPlay {
         Task::perform(
             async move {
                 crate::async_jobs::run_blocking(move || {
-                    // Load the rest in chunks; offset starts after the first page.
+                    // Load any remaining rows — no limit, every title lands in RAM.
                     crate::catalog_db::load_bundle_light_parts_blocking(
                         &ids,
                         parts,
-                        Some(5000),
-                        Some(1000),
+                        None,
+                        None,
                     )
                 })
                 .await
@@ -11357,25 +11418,12 @@ impl FluxPlay {
             self.bundle.epg.clear();
         }
 
-        // Only clear sibling collections when loading a single part type,
-        // never when loading all parts at boot (avoids wiping channels/vod
-        // that were just loaded, which would force redundant tab reloads).
-        if !all_parts {
-            if parts.channels {
-                self.bundle.vod.clear();
-                self.bundle.series.clear();
-            }
-            if parts.vod {
-                self.bundle.series.clear();
-                self.bundle.channels.clear();
-            }
-            if parts.series {
-                self.bundle.vod.clear();
-                self.bundle.channels.clear();
-            }
-        }
-
+        // Never clear sibling collections: each tab's parts are loaded
+        // independently and kept in RAM so switching tabs never empties a section.
         self.vod_shelf_by_title.clear();
+        // Captions depend on bundle data — clear cache so stale entries
+        // don't survive a catalog reload.
+        self.poster_caption_cache.borrow_mut().clear();
         if parts.epg {
             self.rebuild_epg_now();
         }
@@ -12773,6 +12821,8 @@ impl FluxPlay {
                     // Always paint titles + cached art (blanking during fling looked broken).
                     let ti = crate::names::parse_item_title(&v.name);
                     let meta = self.poster_caption(
+                        v.source_id.as_ref(),
+                        &v.id,
                         v.year
                             .as_deref()
                             .filter(|y| !y.trim().is_empty())
@@ -13902,6 +13952,8 @@ impl FluxPlay {
                     };
                     let ti = crate::names::parse_item_title(&s.name);
                     let meta = self.poster_caption(
+                        s.source_id.as_ref(),
+                        &s.id,
                         s.year
                             .as_deref()
                             .filter(|y| !y.trim().is_empty())
@@ -14088,15 +14140,17 @@ impl FluxPlay {
                     continue;
                 }
                 let meta = self.poster_caption(
-                    s.year
-                        .as_deref()
-                        .filter(|y| !y.trim().is_empty())
-                        .or(ti.year.as_deref()),
-                    s.genre.as_deref(),
-                    s.rated.as_deref(),
-                    s.category_id.as_deref(),
-                    &s.name,
-                );
+                        s.source_id.as_ref(),
+                        &s.id,
+                        s.year
+                            .as_deref()
+                            .filter(|y| !y.trim().is_empty())
+                            .or(ti.year.as_deref()),
+                        s.genre.as_deref(),
+                        s.rated.as_deref(),
+                        s.category_id.as_deref(),
+                        &s.name,
+                    );
                 cards.push(Card {
                     title: ti.title,
                     meta,
@@ -14134,15 +14188,17 @@ impl FluxPlay {
                     continue;
                 }
                 let meta = self.poster_caption(
-                    v.year
-                        .as_deref()
-                        .filter(|y| !y.trim().is_empty())
-                        .or(ti.year.as_deref()),
-                    v.genre.as_deref(),
-                    v.rated.as_deref(),
-                    v.category_id.as_deref(),
-                    &v.name,
-                );
+                        v.source_id.as_ref(),
+                        &v.id,
+                        v.year
+                            .as_deref()
+                            .filter(|y| !y.trim().is_empty())
+                            .or(ti.year.as_deref()),
+                        v.genre.as_deref(),
+                        v.rated.as_deref(),
+                        v.category_id.as_deref(),
+                        &v.name,
+                    );
                 cards.push(Card {
                     title: ti.title,
                     meta,
@@ -15550,23 +15606,28 @@ type BrowseRows = Vec<(usize, String, String, Option<String>, Option<Uuid>)>;
 /// Index of the `(source_id, id)` row, falling back to the first bare-id
 /// match (demo / source-less items). Content ids collide across panels, so
 /// every id-keyed lookup must prefer the exact pair when a source is known.
+/// If the exact `(source_id, id)` pair is not found, fall back to bare id
+/// so a mosaic click still opens the detail even if source tracking is off.
 fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        vod.iter()
-            .position(|v| v.id == id && v.source_id == Some(src))
-    } else {
-        vod.iter().position(|v| v.id == id)
+        if let Some(pos) = vod.iter().position(|v| v.id == id && v.source_id == Some(src)) {
+            return Some(pos);
+        }
+        // Fallback: bare id match (same id on another panel).
+        return vod.iter().position(|v| v.id == id);
     }
+    vod.iter().position(|v| v.id == id)
 }
 
 fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<usize> {
     if let Some(src) = source {
-        series
-            .iter()
-            .position(|s| s.id == id && s.source_id == Some(src))
-    } else {
-        series.iter().position(|s| s.id == id)
+        if let Some(pos) = series.iter().position(|s| s.id == id && s.source_id == Some(src)) {
+            return Some(pos);
+        }
+        // Fallback: bare id match.
+        return series.iter().position(|s| s.id == id);
     }
+    series.iter().position(|s| s.id == id)
 }
 
 /// Stable scrollable id fragment for a category selection
