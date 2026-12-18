@@ -829,7 +829,12 @@ impl CatalogDb {
         source_id: Uuid,
         bundle: &mut PlaylistBundle,
         parts: CatalogParts,
+        limit: Option<usize>,
+        offset: Option<usize>,
     ) -> rusqlite::Result<()> {
+        let limit_sql = limit.map_or_else(|| "".to_string(), |l| format!(" LIMIT {}", l));
+        let offset_sql = offset.map_or_else(|| "".to_string(), |o| format!(" OFFSET {}", o));
+
         {
             // Categories need no payload — already id/name/content columns.
             let mut stmt = conn.prepare("SELECT source_id, id, name, content FROM categories")?;
@@ -853,8 +858,10 @@ impl CatalogDb {
         }
         if parts.channels {
             // Read only id/name/poster/category_id/stream_url — no JSON parse.
-            let mut stmt =
-                conn.prepare("SELECT id, name, poster, category_id, stream_url FROM channels")?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, name, poster, category_id, stream_url FROM channels{}{}",
+                limit_sql, offset_sql
+            ))?;
             let rows = stmt.query_map([], |row| {
                 Ok(Channel {
                     id: row.get(0)?,
@@ -877,8 +884,10 @@ impl CatalogDb {
             }
         }
         if parts.vod {
-            let mut stmt =
-                conn.prepare("SELECT id, name, stream_url, poster, category_id FROM vod")?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, name, stream_url, poster, category_id FROM vod{}{}",
+                limit_sql, offset_sql
+            ))?;
             let rows = stmt.query_map([], |row| {
                 Ok(VodItem {
                     id: row.get(0)?,
@@ -921,7 +930,10 @@ impl CatalogDb {
             }
         }
         if parts.series {
-            let mut stmt = conn.prepare("SELECT id, name, poster, category_id FROM series")?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, name, poster, category_id FROM series{}{}",
+                limit_sql, offset_sql
+            ))?;
             let rows = stmt.query_map([], |row| {
                 Ok(SeriesItem {
                     id: row.get(0)?,
@@ -976,6 +988,8 @@ impl CatalogDb {
         &self,
         ids: &[Uuid],
         parts: CatalogParts,
+        limit: Option<usize>,
+        offset: Option<usize>,
     ) -> rusqlite::Result<PlaylistBundle> {
         let _prof = fluxplay_core::Stopwatch::start("catalog_load_bundle_light");
         let mut bundle = PlaylistBundle::default();
@@ -983,7 +997,7 @@ impl CatalogDb {
             let Ok(conn) = self.conn(id) else {
                 continue;
             };
-            Self::load_bundle_light_from_conn(conn, id, &mut bundle, parts)?;
+            Self::load_bundle_light_from_conn(conn, id, &mut bundle, parts, limit, offset)?;
         }
         info!(
             categories = bundle.categories.len(),
@@ -2196,9 +2210,11 @@ pub fn load_bundle_parts_blocking(
 pub fn load_bundle_light_parts_blocking(
     source_ids: &[Uuid],
     parts: CatalogParts,
+    limit: Option<usize>,
+    offset: Option<usize>,
 ) -> Result<PlaylistBundle, String> {
     let db = CatalogDb::open(source_ids).ok_or_else(|| "catalog db open failed".to_string())?;
-    db.load_bundle_light(source_ids, parts)
+    db.load_bundle_light(source_ids, parts, limit, offset)
         .map_err(|e| e.to_string())
 }
 

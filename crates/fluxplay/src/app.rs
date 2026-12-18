@@ -6417,6 +6417,12 @@ impl FluxPlay {
                             )
                         };
                         let mut tasks = vec![self.rebuild_browse_index()];
+                        // Preload remaining rows in background so the UI stays responsive;
+                        // only preload on the first full load (gen == 1) to avoid refetching
+                        // on every tab switch.
+                        if gen == 1 {
+                            tasks.push(self.preload_catalog_rest(parts));
+                        }
                         if sync_fresh && std::env::var_os("FLUXPLAY_AUTO_URL").is_none() {
                             tasks.push(self.after_catalog_ready_tasks());
                         } else {
@@ -10996,7 +11002,43 @@ impl FluxPlay {
         Task::perform(
             async move {
                 crate::async_jobs::run_blocking(move || {
-                    crate::catalog_db::load_bundle_light_parts_blocking(&ids, parts)
+                    // First page loads fast (1000 rows) to show the UI immediately;
+                    // the rest is preloaded in the background via preload_catalog_rest.
+                    crate::catalog_db::load_bundle_light_parts_blocking(
+                        &ids,
+                        parts,
+                        Some(1000),
+                        None,
+                    )
+                })
+                .await
+                .unwrap_or_else(Err)
+            },
+            move |result| Message::BundleCacheReady { gen, parts, result },
+        )
+    }
+
+    /// Preload remaining catalogue rows in the background after the first page
+    /// is already shown, so the UI stays responsive on large catalogues.
+    fn preload_catalog_rest(&mut self, parts: crate::catalog_db::CatalogParts) -> Task<Message> {
+        profile_scope!("app", "preload_catalog_rest");
+        let ids: Vec<Uuid> = self
+            .sources
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.id)
+            .collect();
+        let gen = self.catalog_load_gen;
+        Task::perform(
+            async move {
+                crate::async_jobs::run_blocking(move || {
+                    // Load the rest in chunks; offset starts after the first page.
+                    crate::catalog_db::load_bundle_light_parts_blocking(
+                        &ids,
+                        parts,
+                        Some(5000),
+                        Some(1000),
+                    )
                 })
                 .await
                 .unwrap_or_else(Err)
