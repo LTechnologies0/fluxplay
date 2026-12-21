@@ -79,10 +79,12 @@ pub struct TitleQuery {
 }
 
 impl TitleQuery {
-    pub fn cache_key(&self, kind: &str) -> String {
+    pub fn cache_key(&self, kind: &str, source_id: Option<&uuid::Uuid>) -> String {
+        let src = source_id
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "__none__".to_string());
         format!(
-            "{}:{}:{}",
-            kind,
+            "{src}:{kind}:{}:{}",
             self.title.to_ascii_lowercase(),
             self.year.as_deref().unwrap_or("-")
         )

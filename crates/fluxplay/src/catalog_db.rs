@@ -1482,63 +1482,66 @@ impl CatalogDb {
     /// Hits never expire. Misses retry after 7 days.
     pub fn meta_cache_get(
         &self,
+        source_id: Uuid,
         cache_key: &str,
     ) -> Option<(bool /* is_miss */, crate::metadata::MetaPatch)> {
-        for conn in self.conns.values() {
-            let row: Result<(i64, String, i64), _> = conn.query_row(
-                "SELECT is_miss, payload, fetched_at FROM meta_cache WHERE cache_key = ?1",
-                params![cache_key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            );
-            let Ok((is_miss, payload, fetched_at)) = row else {
-                continue;
-            };
-            let age = now_secs().saturating_sub(fetched_at as u64);
-            if is_miss != 0 {
-                if age > 7 * 86400 {
-                    continue;
-                }
-                return Some((true, crate::metadata::MetaPatch::default()));
+        let Ok(conn) = self.conn(source_id) else {
+            return None;
+        };
+        let row: Result<(i64, String, i64), _> = conn.query_row(
+            "SELECT is_miss, payload, fetched_at FROM meta_cache WHERE cache_key = ?1",
+            params![cache_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        );
+        let Ok((is_miss, payload, fetched_at)) = row else {
+            return None;
+        };
+        let age = now_secs().saturating_sub(fetched_at as u64);
+        if is_miss != 0 {
+            if age > 7 * 86400 {
+                return None;
             }
-            let patch = serde_json::from_str(&payload).unwrap_or_default();
-            return Some((false, patch));
+            return Some((true, crate::metadata::MetaPatch::default()));
         }
-        None
+        let patch = serde_json::from_str(&payload).unwrap_or_default();
+        Some((false, patch))
     }
 
     pub fn meta_cache_put(
         &self,
+        source_id: Uuid,
         cache_key: &str,
         kind: &str,
         query: &crate::metadata::TitleQuery,
         patch: Option<&crate::metadata::MetaPatch>,
     ) {
+        let Ok(conn) = self.conn(source_id) else {
+            return;
+        };
         let is_miss = patch.is_none();
         let payload = patch
             .and_then(|p| serde_json::to_string(p).ok())
             .unwrap_or_else(|| "{}".into());
         let imdb = patch.and_then(|p| p.imdb_id.clone());
-        for conn in self.conns.values() {
-            let _ = conn.execute(
-                "INSERT INTO meta_cache (cache_key, kind, query_title, query_year, imdb_id, payload, is_miss, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(cache_key) DO UPDATE SET
-                   payload=excluded.payload,
-                   imdb_id=excluded.imdb_id,
-                   is_miss=excluded.is_miss,
-                   fetched_at=excluded.fetched_at",
-                params![
-                    cache_key,
-                    kind,
-                    query.title,
-                    query.year,
-                    imdb,
-                    payload,
-                    if is_miss { 1 } else { 0 },
-                    now_secs() as i64,
-                ],
-            );
-        }
+        let _ = conn.execute(
+            "INSERT INTO meta_cache (cache_key, kind, query_title, query_year, imdb_id, payload, is_miss, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(cache_key) DO UPDATE SET
+               payload=excluded.payload,
+               imdb_id=excluded.imdb_id,
+               is_miss=excluded.is_miss,
+               fetched_at=excluded.fetched_at",
+            params![
+                cache_key,
+                kind,
+                query.title,
+                query.year,
+                imdb,
+                payload,
+                if is_miss { 1 } else { 0 },
+                now_secs() as i64,
+            ],
+        );
     }
 
     /// Cached translation for [`crate::translate::cache_key`].

@@ -371,7 +371,8 @@ struct FluxPlay {
     images: crate::images::ImageCache,
     /// Memoized poster captions so `poster_caption` is not recomputed for
     /// every visible item on every view frame. Keyed by `"{source_id}|{id}"`.
-    /// Cleared when the bundle is replaced (`apply_bundle_cache`).
+    /// Bounded to ~2000 entries; cleared when the bundle is replaced
+    /// (`apply_bundle_cache`) or when the cap is exceeded.
     poster_caption_cache: std::cell::RefCell<std::collections::HashMap<String, String>>,
     catalog_db: Option<crate::catalog_db::CatalogDb>,
     autoplay_done: bool,
@@ -3327,7 +3328,7 @@ impl FluxPlay {
             }
             Message::LoadMore => {
                 self.suppress_open_until =
-                    Some(std::time::Instant::now() + std::time::Duration::from_millis(350));
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
                 self.pressed_mosaic = None;
                 tracing::debug!(list_limit = self.list_limit, "load more");
                 let page = self.browse_page();
@@ -4733,17 +4734,20 @@ impl FluxPlay {
                 let mut changed = false;
                 let mut keys_to_clear: Vec<String> = Vec::new();
                 for row in rows {
-                    changed |= self.apply_poster_caption(&row);
-                    keys_to_clear.push(format!(
-                        "{}|{}",
-                        row.source_id
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| "__none__".to_string()),
-                        row.id
-                    ));
+                    let row_changed = self.apply_poster_caption(&row);
+                    changed |= row_changed;
+                    if row_changed {
+                        keys_to_clear.push(format!(
+                            "{}|{}",
+                            row.source_id
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "__none__".to_string()),
+                            row.id
+                        ));
+                    }
                 }
                 // Invalider seulement les entrées dont le caption a changé.
-                if changed {
+                if !keys_to_clear.is_empty() {
                     let mut cache = self.poster_caption_cache.borrow_mut();
                     for key in keys_to_clear {
                         cache.remove(&key);
@@ -6609,8 +6613,9 @@ impl FluxPlay {
                         .and_then(|i| self.bundle.series.get_mut(i))
                     {
                         patch.apply_series(item);
+                        let item_sid = item.source_id;
                         if let (Some(db), Some(sid)) =
-                            (&self.catalog_db, source_id.or(item.source_id))
+                            (&self.catalog_db, source_id.or(item_sid))
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
@@ -6618,22 +6623,37 @@ impl FluxPlay {
                                 tracing::warn!(error = %e, "catalog persist_series failed");
                             }
                         }
+                        // Invalider la clé de cache avec le source_id de l'item
+                        // tel qu'il est stocké dans le bundle (cohérence avec
+                        // poster_caption qui utilise le source_id de l'item affiché).
+                        let cache_sid = item_sid.or(source_id);
+                        keys_to_clear.push(format!(
+                            "{}|{}",
+                            cache_sid
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "__none__".to_string()),
+                            id
+                        ));
+                    } else {
+                        // Item non trouvé : invalider quand même avec le source_id
+                        // du paramètre pour couvrir les entrées legacy.
+                        keys_to_clear.push(format!(
+                            "{}|{}",
+                            source_id
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "__none__".to_string()),
+                            id
+                        ));
                     }
-                    keys_to_clear.push(format!(
-                        "{}|{}",
-                        source_id
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| "__none__".to_string()),
-                        id
-                    ));
                 }
                 for (id, source_id, patch) in vod {
                     if let Some(item) = vod_pos(&self.bundle.vod, &id, source_id)
                         .and_then(|i| self.bundle.vod.get_mut(i))
                     {
                         patch.apply_vod(item);
+                        let item_sid = item.source_id;
                         if let (Some(db), Some(sid)) =
-                            (&self.catalog_db, source_id.or(item.source_id))
+                            (&self.catalog_db, source_id.or(item_sid))
                         {
                             let mut saved = item.clone();
                             saved.source_id = Some(sid);
@@ -6641,14 +6661,23 @@ impl FluxPlay {
                                 tracing::warn!(error = %e, "catalog persist_vod failed");
                             }
                         }
+                        let cache_sid = item_sid.or(source_id);
+                        keys_to_clear.push(format!(
+                            "{}|{}",
+                            cache_sid
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "__none__".to_string()),
+                            id
+                        ));
+                    } else {
+                        keys_to_clear.push(format!(
+                            "{}|{}",
+                            source_id
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "__none__".to_string()),
+                            id
+                        ));
                     }
-                    keys_to_clear.push(format!(
-                        "{}|{}",
-                        source_id
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| "__none__".to_string()),
-                        id
-                    ));
                 }
                 // Invalider seulement les entrées dont les métadonnées ont changé.
                 let mut cache = self.poster_caption_cache.borrow_mut();
@@ -6709,7 +6738,7 @@ impl FluxPlay {
                 if !matches {
                     return Task::none();
                 }
-                self.mark_in_catalog(&mut card);
+                self.mark_in_catalog(&mut card, None);
                 let mut urls = Vec::new();
                 if let Some(photo) = card.photo.clone() {
                     urls.push(photo);
@@ -6732,13 +6761,13 @@ impl FluxPlay {
                 self.actor_sheet = None;
                 if let Some(hit) = self.catalog_title(&title) {
                     return match hit {
-                        CatalogHit::Vod(id) => {
+                        CatalogHit::Vod(id, source_id) => {
                             self.tab = Tab::Vod;
-                            self.update(Message::OpenVodDetail(id, None))
+                            self.update(Message::OpenVodDetail(id, source_id))
                         }
-                        CatalogHit::Series(id) => {
+                        CatalogHit::Series(id, source_id) => {
                             self.tab = Tab::Series;
-                            self.update(Message::OpenSeries(id, None))
+                            self.update(Message::OpenSeries(id, source_id))
                         }
                     };
                 }
@@ -7613,7 +7642,21 @@ impl FluxPlay {
                         };
                         if let Some(name) = name {
                             let q = crate::metadata::parse_title_query(&name);
-                            db.meta_cache_put(&q.cache_key(kind), kind, &q, None);
+                            let src = if is_series {
+                                self.series_detail
+                                    .as_ref()
+                                    .filter(|d| d.id == id)
+                                    .and_then(|d| d.source_id)
+                            } else {
+                                self.vod_detail
+                                    .as_ref()
+                                    .filter(|d| d.id == id)
+                                    .and_then(|d| d.source_id)
+                            };
+                            let Some(sid) = src else {
+                                return Task::none();
+                            };
+                            db.meta_cache_put(sid, &q.cache_key(kind, Some(&sid)), kind, &q, None);
                         }
                     }
                     return Task::none();
@@ -7633,7 +7676,27 @@ impl FluxPlay {
                     if let Some(name) = name {
                         let kind = if is_series { "series" } else { "movie" };
                         let q = crate::metadata::parse_title_query(&name);
-                        db.meta_cache_put(&q.cache_key(kind), kind, &q, Some(&patch));
+                        let src = if is_series {
+                            self.series_detail
+                                .as_ref()
+                                .filter(|d| d.id == id)
+                                .and_then(|d| d.source_id)
+                        } else {
+                            self.vod_detail
+                                .as_ref()
+                                .filter(|d| d.id == id)
+                                .and_then(|d| d.source_id)
+                        };
+                        let Some(sid) = src else {
+                            return Task::none();
+                        };
+                        db.meta_cache_put(
+                            sid,
+                            &q.cache_key(kind, Some(&sid)),
+                            kind,
+                            &q,
+                            Some(&patch),
+                        );
                     }
                 }
                 if is_series {
@@ -7956,7 +8019,7 @@ impl FluxPlay {
         if !crate::metadata::tmdb_configured() {
             return Task::none();
         }
-        let (id, name, imdb) = if is_series {
+        let (id, name, imdb, source_id) = if is_series {
             let Some(detail) = &self.series_detail else {
                 return Task::none();
             };
@@ -7964,6 +8027,7 @@ impl FluxPlay {
                 detail.id.clone(),
                 detail.name.clone(),
                 detail.imdb_id.clone(),
+                detail.source_id,
             )
         } else {
             let Some(detail) = &self.vod_detail else {
@@ -7973,9 +8037,26 @@ impl FluxPlay {
                 detail.id.clone(),
                 detail.name.clone(),
                 detail.imdb_id.clone(),
+                detail.source_id,
             )
         };
         let kind = if is_series { "series" } else { "movie" };
+        // Vérifier le cache méta avant de lancer une requête API.
+        if let (Some(db), Some(sid)) = (&self.catalog_db, source_id) {
+            let q = crate::metadata::parse_title_query(&name);
+            let key = q.cache_key(kind, Some(&sid));
+            if let Some((miss, patch)) = db.meta_cache_get(sid, &key) {
+                if !miss {
+                    return Task::done(Message::DetailMetaLoaded {
+                        is_series,
+                        id,
+                        patch: Some(patch),
+                    });
+                }
+                // Miss connu : ne pas relancer l'API.
+                return Task::none();
+            }
+        }
         Task::perform(
             async move {
                 let patch = crate::metadata::tmdb_fiche(&name, kind, imdb.as_deref()).await;
@@ -8008,12 +8089,12 @@ impl FluxPlay {
             .series
             .iter()
             .filter(|s| crate::metadata::needs_series_enrich(s))
-            .take(12)
+            .take(24)
         {
             let q = crate::metadata::parse_title_query(&s.name);
-            let key = q.cache_key("series");
-            if let Some(db) = &self.catalog_db {
-                if let Some((miss, patch)) = db.meta_cache_get(&key) {
+            let key = q.cache_key("series", s.source_id.as_ref());
+            if let (Some(db), Some(sid)) = (&self.catalog_db, s.source_id) {
+                if let Some((miss, patch)) = db.meta_cache_get(sid, &key) {
                     if !miss {
                         series_cached.push((s.id.clone(), s.source_id, patch));
                     }
@@ -8032,9 +8113,9 @@ impl FluxPlay {
             .take(24)
         {
             let q = crate::metadata::parse_title_query(&v.name);
-            let key = q.cache_key("movie");
-            if let Some(db) = &self.catalog_db {
-                if let Some((miss, patch)) = db.meta_cache_get(&key) {
+            let key = q.cache_key("movie", v.source_id.as_ref());
+            if let (Some(db), Some(sid)) = (&self.catalog_db, v.source_id) {
+                if let Some((miss, patch)) = db.meta_cache_get(sid, &key) {
                     if !miss {
                         vod_cached.push((v.id.clone(), v.source_id, patch));
                     }
@@ -8090,9 +8171,9 @@ impl FluxPlay {
                     if let Some(Ok((is_series, id, sid, name, patch))) = set.join_next().await {
                         let kind = if is_series { "series" } else { "movie" };
                         let q = crate::metadata::parse_title_query(&name);
-                        let key = q.cache_key(kind);
-                        if let Some(db) = &db {
-                            db.meta_cache_put(&key, kind, &q, patch.as_ref());
+                        let key = q.cache_key(kind, sid.as_ref());
+                        if let (Some(db), Some(sid)) = (&db, sid) {
+                            db.meta_cache_put(sid, &key, kind, &q, patch.as_ref());
                         }
                         if let Some(patch) = patch {
                             if is_series {
@@ -8211,6 +8292,16 @@ impl FluxPlay {
             (None, false) => cats,
             (None, true) => String::new(),
         };
+        // Bounded cache: evict when the cap is exceeded to prevent unbounded
+        // growth. We clear the whole map (simple, rare event) rather than
+        // tracking per-entry recency.
+        {
+            let cache = self.poster_caption_cache.borrow();
+            if cache.len() > 2000 {
+                drop(cache);
+                self.poster_caption_cache.borrow_mut().clear();
+            }
+        }
         self.poster_caption_cache.borrow_mut().insert(key, caption.clone());
         caption
     }
@@ -8378,7 +8469,9 @@ impl FluxPlay {
         }
         let sid = row.source_id.or(source_id);
         if row.series {
-            let Some(item) = self.bundle.series.iter_mut().find(|s| s.id == row.id) else {
+            let Some(item) = self.bundle.series.iter_mut().find(|s| {
+                s.id == row.id && row.source_id.is_none_or(|sid| s.source_id == Some(sid))
+            }) else {
                 return false;
             };
             if let Some(year) = year {
@@ -8395,7 +8488,9 @@ impl FluxPlay {
                 saved.source_id = Some(sid);
                 let _ = db.persist_series(&saved);
             }
-        } else if let Some(item) = self.bundle.vod.iter_mut().find(|v| v.id == row.id) {
+        } else if let Some(item) = self.bundle.vod.iter_mut().find(|v| {
+            v.id == row.id && row.source_id.is_none_or(|sid| v.source_id == Some(sid))
+        }) {
             if let Some(year) = year {
                 item.year = Some(year);
             }
@@ -11420,10 +11515,16 @@ impl FluxPlay {
 
         // Never clear sibling collections: each tab's parts are loaded
         // independently and kept in RAM so switching tabs never empties a section.
-        self.vod_shelf_by_title.clear();
-        // Captions depend on bundle data — clear cache so stale entries
-        // don't survive a catalog reload.
-        self.poster_caption_cache.borrow_mut().clear();
+        // Only clear caches for the parts that actually changed, to preserve
+        // memoized captions and shelf indexes for untouched sections.
+        if parts.vod {
+            self.vod_shelf_by_title.clear();
+        }
+        if parts.vod || parts.series {
+            // Captions depend on bundle data — clear cache so stale entries
+            // don't survive a catalog reload.
+            self.poster_caption_cache.borrow_mut().clear();
+        }
         if parts.epg {
             self.rebuild_epg_now();
         }
@@ -15603,31 +15704,21 @@ fn sanitize_sources(sources: &mut [MediaSource]) {
 /// off-thread browse-index build.
 type BrowseRows = Vec<(usize, String, String, Option<String>, Option<Uuid>)>;
 
-/// Index of the `(source_id, id)` row, falling back to the first bare-id
-/// match (demo / source-less items). Content ids collide across panels, so
-/// every id-keyed lookup must prefer the exact pair when a source is known.
-/// If the exact `(source_id, id)` pair is not found, fall back to bare id
-/// so a mosaic click still opens the detail even if source tracking is off.
+/// Index of the `(source_id, id)` row. Content ids collide across panels,
+/// so every id-keyed lookup must match the exact `(source_id, id)` pair.
+/// When `source` is `None` (legacy / source-less items), fall back to bare id.
 fn vod_pos(vod: &[VodItem], id: &str, source: Option<Uuid>) -> Option<usize> {
-    if let Some(src) = source {
-        if let Some(pos) = vod.iter().position(|v| v.id == id && v.source_id == Some(src)) {
-            return Some(pos);
-        }
-        // Fallback: bare id match (same id on another panel).
-        return vod.iter().position(|v| v.id == id);
+    match source {
+        Some(src) => vod.iter().position(|v| v.id == id && v.source_id == Some(src)),
+        None => vod.iter().position(|v| v.id == id),
     }
-    vod.iter().position(|v| v.id == id)
 }
 
 fn series_pos(series: &[SeriesItem], id: &str, source: Option<Uuid>) -> Option<usize> {
-    if let Some(src) = source {
-        if let Some(pos) = series.iter().position(|s| s.id == id && s.source_id == Some(src)) {
-            return Some(pos);
-        }
-        // Fallback: bare id match.
-        return series.iter().position(|s| s.id == id);
+    match source {
+        Some(src) => series.iter().position(|s| s.id == id && s.source_id == Some(src)),
+        None => series.iter().position(|s| s.id == id),
     }
-    series.iter().position(|s| s.id == id)
 }
 
 /// Stable scrollable id fragment for a category selection
@@ -16343,8 +16434,8 @@ struct ActorSheet {
 }
 
 enum CatalogHit {
-    Vod(String),
-    Series(String),
+    Vod(String, Option<Uuid>),
+    Series(String, Option<Uuid>),
 }
 
 impl FluxPlay {
@@ -16360,7 +16451,7 @@ impl FluxPlay {
         })
     }
 
-    fn mark_in_catalog(&self, card: &mut crate::metadata::ActorCard) {
+    fn mark_in_catalog(&self, card: &mut crate::metadata::ActorCard, source_id: Option<&Uuid>) {
         if card.credits.is_empty() {
             return;
         }
@@ -16370,8 +16461,15 @@ impl FluxPlay {
             .bundle
             .vod
             .iter()
+            .filter(|v| source_id.is_none_or(|sid| v.source_id.as_ref() == Some(sid)))
             .map(|v| v.name.as_str())
-            .chain(self.bundle.series.iter().map(|s| s.name.as_str()))
+            .chain(
+                self.bundle
+                    .series
+                    .iter()
+                    .filter(|s| source_id.is_none_or(|sid| s.source_id.as_ref() == Some(sid)))
+                    .map(|s| s.name.as_str()),
+            )
         {
             if found.iter().all(|f| *f) {
                 break;
@@ -16386,23 +16484,27 @@ impl FluxPlay {
         for (credit, hit) in card.credits.iter_mut().zip(found) {
             credit.in_catalog = hit;
             if hit && credit.poster.is_none() {
-                credit.poster = self.catalog_poster(&credit.title);
+                credit.poster = self.catalog_poster(&credit.title, source_id);
             }
         }
     }
 
-    fn catalog_poster(&self, title: &str) -> Option<String> {
+    fn catalog_poster(&self, title: &str, source_id: Option<&Uuid>) -> Option<String> {
         let want = title_key(title);
         if want.len() < 2 {
             return None;
         }
         for v in &self.bundle.vod {
-            if titles_match(&want, &title_key(&v.name)) {
+            if (v.id == title || titles_match(&want, &title_key(&v.name)))
+                && source_id.is_none_or(|sid| v.source_id.as_ref() == Some(sid))
+            {
                 return crate::images::vod_poster_url(v);
             }
         }
         for s in &self.bundle.series {
-            if titles_match(&want, &title_key(&s.name)) {
+            if (s.id == title || titles_match(&want, &title_key(&s.name)))
+                && source_id.is_none_or(|sid| s.source_id.as_ref() == Some(sid))
+            {
                 return crate::images::series_cover_url(s);
             }
         }
@@ -16416,12 +16518,12 @@ impl FluxPlay {
         }
         for v in &self.bundle.vod {
             if titles_match(&want, &title_key(&v.name)) {
-                return Some(CatalogHit::Vod(v.id.clone()));
+                return Some(CatalogHit::Vod(v.id.clone(), v.source_id));
             }
         }
         for s in &self.bundle.series {
             if titles_match(&want, &title_key(&s.name)) {
-                return Some(CatalogHit::Series(s.id.clone()));
+                return Some(CatalogHit::Series(s.id.clone(), s.source_id));
             }
         }
         None
