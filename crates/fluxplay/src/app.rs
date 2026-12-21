@@ -283,6 +283,20 @@ fn season_title(n: u32, count: usize) -> String {
     }
 }
 
+/// Alias de type pour éviter la complexité de type clippy sur les maps EPG
+/// keyées par (source_id, channel_id).
+type EpgNowMap = std::collections::HashMap<(Option<Uuid>, String), String>;
+type EpgNextMap = std::collections::HashMap<(Option<Uuid>, String), String>;
+/// Map intermédiaire (valeurs tuples) durant la reconstruction EPG.
+type EpgNowTmpMap = std::collections::HashMap<
+    (Option<Uuid>, String),
+    (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>, String),
+>;
+type EpgNextTmpMap = std::collections::HashMap<
+    (Option<Uuid>, String),
+    (chrono::DateTime<chrono::Utc>, String),
+>;
+
 struct FluxPlay {
     settings: AppSettings,
     sources: Vec<MediaSource>,
@@ -548,9 +562,12 @@ struct FluxPlay {
     /// Cached sidebar rows — rebuilt on tab / filter / catalog, not on content scroll.
     cat_entries: Vec<(Option<CategorySelection>, String, bool, usize)>,
     /// EPG channel id → "HH:MM  title" of the programme on air.
-    epg_now: std::collections::HashMap<String, String>,
+    /// Keyed by (source_id, channel_id) to avoid collisions between sources
+    /// sharing the same channel/tvg id.
+    epg_now: EpgNowMap,
     /// EPG channel id → "HH:MM  title" of the following programme.
-    epg_next: std::collections::HashMap<String, String>,
+    /// Keyed by (source_id, channel_id).
+    epg_next: EpgNextMap,
     epg_now_built: Option<std::time::Instant>,
     /// Coalesce ImageLoaded → one iced view refresh per burst (fast scroll).
     pending_images: Vec<(String, Option<Uuid>, Vec<u8>)>,
@@ -1395,8 +1412,8 @@ impl FluxPlay {
             cat_view_h: 720.0,
             cat_slice: (0, 0),
             cat_entries: Vec::new(),
-            epg_now: std::collections::HashMap::new(),
-            epg_next: std::collections::HashMap::new(),
+            epg_now: EpgNowMap::new(),
+            epg_next: EpgNextMap::new(),
             epg_now_built: None,
             pending_images: Vec::new(),
             art_wait: Vec::new(),
@@ -3633,7 +3650,6 @@ impl FluxPlay {
                     .channels
                     .iter()
                     .find(|c| c.id == id && c.source_id == source_id)
-                    .or_else(|| self.bundle.channels.iter().find(|c| c.id == id))
                     .cloned();
                 let Some(ch) = found else {
                     self.status = "Chaîne introuvable".into();
@@ -7572,7 +7588,9 @@ impl FluxPlay {
                     }
                     detail.plot = Some(plot.clone());
                     let mut saved = detail.clone();
-                    if let Some(existing) = self.bundle.series.iter_mut().find(|s| s.id == id) {
+                    if let Some(existing) = self.bundle.series.iter_mut().find(|s| {
+                        s.id == id && saved.source_id.is_none_or(|sid| s.source_id == Some(sid))
+                    }) {
                         existing.plot = Some(plot);
                     }
                     if let (Some(db), Some(sid)) = (&self.catalog_db, saved.source_id) {
@@ -7588,7 +7606,9 @@ impl FluxPlay {
                     }
                     detail.plot = Some(plot.clone());
                     let mut saved = detail.clone();
-                    if let Some(existing) = self.bundle.vod.iter_mut().find(|v| v.id == id) {
+                    if let Some(existing) = self.bundle.vod.iter_mut().find(|v| {
+                        v.id == id && saved.source_id.is_none_or(|sid| v.source_id == Some(sid))
+                    }) {
                         existing.plot = Some(plot);
                     }
                     if let (Some(db), Some(sid)) = (&self.catalog_db, saved.source_id) {
@@ -8270,14 +8290,14 @@ impl FluxPlay {
             }
         }
         let year = crate::metadata::fmt_year(year);
-        let age = self.resolved_age_label(rated, genre, category_id, name);
+        let age = self.resolved_age_label(rated, genre, category_id, name, source_id);
         let facts = match (year, age) {
             (Some(y), Some(a)) => Some(format!("{y} · {a}")),
             (Some(y), None) => Some(y),
             (None, Some(a)) => Some(a),
             (None, None) => None,
         };
-        let mut cats = self.category_line(genre, category_id);
+        let mut cats = self.category_line(genre, category_id, source_id);
         if cats.is_empty() {
             let shelf_key = film_shelf_key(name);
             if let Some(sid) = source_id {
@@ -8306,7 +8326,12 @@ impl FluxPlay {
         caption
     }
 
-    fn category_line(&self, genre: Option<&str>, category_id: Option<&str>) -> String {
+    fn category_line(
+        &self,
+        genre: Option<&str>,
+        category_id: Option<&str>,
+        source_id: Option<&Uuid>,
+    ) -> String {
         let mut parts: Vec<String> = Vec::new();
         let push = |parts: &mut Vec<String>, piece: &str| {
             for label in crate::metadata::display_genres(piece) {
@@ -8326,7 +8351,12 @@ impl FluxPlay {
             push(&mut parts, g);
         }
         if let Some(id) = category_id.filter(|s| !s.is_empty()) {
-            if let Some(cat) = self.bundle.categories.iter().find(|c| c.id == id) {
+            if let Some(cat) = self
+                .bundle
+                .categories
+                .iter()
+                .find(|c| c.id == id && source_id.is_none_or(|sid| c.source_id.as_ref() == Some(sid)))
+            {
                 let label = crate::names::category_label(&cat.name);
                 let piece = label.rsplit('·').next().unwrap_or(label.as_str()).trim();
                 push(&mut parts, piece);
@@ -8336,9 +8366,17 @@ impl FluxPlay {
     }
 
     /// Coarse age when the category itself is kids or adult. Ordinary shelves stay blank.
-    fn category_age(&self, category_id: Option<&str>) -> Option<String> {
+    fn category_age(
+        &self,
+        category_id: Option<&str>,
+        source_id: Option<&Uuid>,
+    ) -> Option<String> {
         let id = category_id.filter(|s| !s.is_empty())?;
-        let cat = self.bundle.categories.iter().find(|c| c.id == id)?;
+        let cat = self
+            .bundle
+            .categories
+            .iter()
+            .find(|c| c.id == id && source_id.is_none_or(|sid| c.source_id.as_ref() == Some(sid)))?;
         shelf_age_label(&cat.name)
     }
 
@@ -8348,12 +8386,13 @@ impl FluxPlay {
         genre: Option<&str>,
         category_id: Option<&str>,
         name: &str,
+        source_id: Option<&Uuid>,
     ) -> Option<String> {
         crate::metadata::age_rating(rated)
             .map(|a| a.label)
             .or_else(|| crate::metadata::age_in_text(name).map(|a| a.label))
             .or_else(|| genre.and_then(|g| crate::metadata::age_in_text(g).map(|a| a.label)))
-            .or_else(|| self.category_age(category_id))
+            .or_else(|| self.category_age(category_id, source_id))
     }
 
     fn age_filter_on(&self) -> bool {
@@ -8379,12 +8418,13 @@ impl FluxPlay {
         genre: Option<&str>,
         category_id: Option<&str>,
         name: &str,
+        source_id: Option<&Uuid>,
     ) -> bool {
         if !self.age_filter_on() {
             return true;
         }
         !self.age_is_hidden(
-            self.resolved_age_label(rated, genre, category_id, name)
+            self.resolved_age_label(rated, genre, category_id, name, source_id)
                 .as_deref(),
         )
     }
@@ -8449,6 +8489,7 @@ impl FluxPlay {
                 genre.as_deref(),
                 category_id.as_deref(),
                 &name,
+                source_id.as_ref(),
             )
             .is_none()
         {
@@ -8457,7 +8498,7 @@ impl FluxPlay {
             None
         };
         let genre = if self
-            .category_line(genre.as_deref(), category_id.as_deref())
+            .category_line(genre.as_deref(), category_id.as_deref(), source_id.as_ref())
             .is_empty()
         {
             row.genre.clone().filter(|g| !g.trim().is_empty())
@@ -8601,6 +8642,7 @@ impl FluxPlay {
                     genre.as_deref(),
                     category_id.as_deref(),
                     &name,
+                    source_id.as_ref(),
                 )
                 .is_none();
             // The portal category is the genre line. Only the age is missing
@@ -8800,6 +8842,7 @@ impl FluxPlay {
                             v.genre.as_deref(),
                             v.category_id.as_deref(),
                             &v.name,
+                            v.source_id.as_ref(),
                         )
                     })
                     .map(|(i, v)| {
@@ -8823,6 +8866,7 @@ impl FluxPlay {
                             v.genre.as_deref(),
                             v.category_id.as_deref(),
                             &v.name,
+                            v.source_id.as_ref(),
                         )
                     })
                     .map(|(i, v)| {
@@ -8857,6 +8901,7 @@ impl FluxPlay {
                             s.genre.as_deref(),
                             s.category_id.as_deref(),
                             &s.name,
+                            s.source_id.as_ref(),
                         )
                     })
                     .map(|(i, s)| {
@@ -8880,6 +8925,7 @@ impl FluxPlay {
                             s.genre.as_deref(),
                             s.category_id.as_deref(),
                             &s.name,
+                            s.source_id.as_ref(),
                         )
                     })
                     .map(|(i, s)| {
@@ -9232,6 +9278,7 @@ impl FluxPlay {
                                 v.genre.as_deref(),
                                 v.category_id.as_deref(),
                                 &v.name,
+                                v.source_id.as_ref(),
                             )
                         })
                         .count()
@@ -9266,6 +9313,7 @@ impl FluxPlay {
                                 s.genre.as_deref(),
                                 s.category_id.as_deref(),
                                 &s.name,
+                                s.source_id.as_ref(),
                             )
                         })
                         .count()
@@ -10495,20 +10543,25 @@ impl FluxPlay {
     fn rebuild_epg_now(&mut self) {
         profile_scope!("app", "rebuild_epg_now");
         let at = chrono::Utc::now();
-        let mut now_map: std::collections::HashMap<
-            String,
-            (
-                chrono::DateTime<chrono::Utc>,
-                chrono::DateTime<chrono::Utc>,
-                String,
-            ),
-        > = std::collections::HashMap::new();
+        // Map channel_id (tvg id) → source_id by matching against known channels.
+        let ch_source: std::collections::HashMap<String, Option<Uuid>> = self
+            .bundle
+            .channels
+            .iter()
+            .filter_map(|c| {
+                c.epg_channel_id
+                    .as_ref()
+                    .map(|k| (k.clone(), c.source_id))
+            })
+            .collect();
+        let mut now_map: EpgNowTmpMap = std::collections::HashMap::new();
         for p in &self.bundle.epg {
             if p.title.trim().is_empty() || p.start > at || at >= p.stop {
                 continue;
             }
+            let sid = ch_source.get(&p.channel_id).copied().flatten();
             now_map
-                .entry(p.channel_id.clone())
+                .entry((sid, p.channel_id.clone()))
                 .and_modify(|cur| {
                     if p.start >= cur.0 {
                         *cur = (p.start, p.stop, p.title.clone());
@@ -10516,23 +10569,21 @@ impl FluxPlay {
                 })
                 .or_insert((p.start, p.stop, p.title.clone()));
         }
-        let mut next_map: std::collections::HashMap<
-            String,
-            (chrono::DateTime<chrono::Utc>, String),
-        > = std::collections::HashMap::new();
+        let mut next_map: EpgNextTmpMap = std::collections::HashMap::new();
         for p in &self.bundle.epg {
             if p.title.trim().is_empty() {
                 continue;
             }
+            let sid = ch_source.get(&p.channel_id).copied().flatten();
             let after = now_map
-                .get(&p.channel_id)
+                .get(&(sid, p.channel_id.clone()))
                 .map(|(_, stop, _)| *stop)
                 .unwrap_or(at);
             if p.start < after {
                 continue;
             }
             next_map
-                .entry(p.channel_id.clone())
+                .entry((sid, p.channel_id.clone()))
                 .and_modify(|cur| {
                     if p.start < cur.0 {
                         *cur = (p.start, p.title.clone());
@@ -10544,25 +10595,26 @@ impl FluxPlay {
             |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&Local).format("%H:%M").to_string();
         self.epg_now = now_map
             .into_iter()
-            .map(|(k, (start, _, title))| (k, format!("{}  {title}", clock(start))))
+            .map(|((_sid, k), (start, _, title))| ((_sid, k), format!("{}  {title}", clock(start))))
             .collect();
         self.epg_next = next_map
             .into_iter()
-            .map(|(k, (start, title))| (k, format!("{}  {title}", clock(start))))
+            .map(|((_sid, k), (start, title))| ((_sid, k), format!("{}  {title}", clock(start))))
             .collect();
         self.epg_now_built = Some(std::time::Instant::now());
     }
 
     fn epg_slot<'a>(
         &'a self,
-        map: &'a std::collections::HashMap<String, String>,
+        map: &'a EpgNowMap,
         ch: &fluxplay_core::models::Channel,
     ) -> Option<&'a str> {
+        let sid = ch.source_id;
         ch.epg_channel_id
             .as_deref()
-            .and_then(|k| map.get(k))
-            .or_else(|| ch.tvg_id.as_deref().and_then(|k| map.get(k)))
-            .or_else(|| map.get(&ch.id))
+            .and_then(|k| map.get(&(sid, k.to_string())))
+            .or_else(|| ch.tvg_id.as_deref().and_then(|k| map.get(&(sid, k.to_string()))))
+            .or_else(|| map.get(&(sid, ch.id.clone())))
             .map(String::as_str)
     }
 
@@ -13475,7 +13527,7 @@ impl FluxPlay {
             .imdb_id
             .clone()
             .unwrap_or_else(|| crate::names::display_title(&detail.name));
-        let cats = self.category_line(detail.genre.as_deref(), detail.category_id.as_deref());
+        let cats = self.category_line(detail.genre.as_deref(), detail.category_id.as_deref(), detail.source_id.as_ref());
         let t = self.detail_text(
             &detail.name,
             detail.year.as_deref(),
@@ -13812,7 +13864,7 @@ impl FluxPlay {
             .imdb_id
             .clone()
             .unwrap_or_else(|| crate::names::display_title(&detail.name));
-        let cats = self.category_line(detail.genre.as_deref(), detail.category_id.as_deref());
+        let cats = self.category_line(detail.genre.as_deref(), detail.category_id.as_deref(), detail.source_id.as_ref());
         let t = self.detail_text(
             &detail.name,
             detail.year.as_deref(),
@@ -14233,6 +14285,7 @@ impl FluxPlay {
                     s.genre.as_deref(),
                     s.category_id.as_deref(),
                     &s.name,
+                    s.source_id.as_ref(),
                 ) {
                     continue;
                 }
@@ -14281,6 +14334,7 @@ impl FluxPlay {
                     v.genre.as_deref(),
                     v.category_id.as_deref(),
                     &v.name,
+                    v.source_id.as_ref(),
                 ) {
                     continue;
                 }
