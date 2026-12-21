@@ -665,34 +665,22 @@ impl CatalogDb {
     }
 
     /// One catalog row. `table` is `vod`, `series`, or `channels`.
-    /// With `source_id` the row is resolved in that profile only (the same
-    /// content id commonly exists on several panels); without, first hit wins.
-    pub fn payload_by_id(&self, table: &str, source_id: Option<Uuid>, id: &str) -> Option<String> {
+    /// Resolved in `source_id`'s profile only; the same content id commonly
+    /// exists on several panels and must never leak across profiles.
+    pub fn payload_by_id(&self, table: &str, source_id: Uuid, id: &str) -> Option<String> {
         let table = match table {
             "vod" | "series" | "channels" => table,
             _ => return None,
         };
-        if let Some(source_id) = source_id {
-            let conn = self.conns.get(&source_id)?;
-            return conn
-                .query_row(
-                    &format!(
-                        "SELECT payload FROM {table} WHERE source_id = ?1 AND id = ?2 LIMIT 1"
-                    ),
-                    params![source_id.to_string(), id],
-                    |row| row.get(0),
-                )
-                .ok();
-        }
-        let sql = format!("SELECT payload FROM {table} WHERE id = ?1 LIMIT 1");
-        for conn in self.conns.values() {
-            let raw: rusqlite::Result<String> =
-                conn.query_row(&sql, rusqlite::params![id], |row| row.get(0));
-            if let Ok(raw) = raw {
-                return Some(raw);
-            }
-        }
-        None
+        let conn = self.conns.get(&source_id)?;
+        conn.query_row(
+            &format!(
+                "SELECT payload FROM {table} WHERE source_id = ?1 AND id = ?2 LIMIT 1"
+            ),
+            params![source_id.to_string(), id],
+            |row| row.get(0),
+        )
+        .ok()
     }
 
     pub fn load_bundle(&self) -> rusqlite::Result<PlaylistBundle> {
@@ -1544,41 +1532,50 @@ impl CatalogDb {
         );
     }
 
-    /// Cached translation for [`crate::translate::cache_key`].
-    pub fn translation_get(&self, cache_key: &str) -> Option<String> {
-        self.conns.values().find_map(|conn| {
-            conn.query_row(
-                "SELECT text FROM translations WHERE cache_key = ?1",
-                params![cache_key],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-        })
+    /// Cached translation for [`crate::translate::cache_key`], scoped to one profile.
+    pub fn translation_get(&self, source_id: Uuid, cache_key: &str) -> Option<String> {
+        let conn = self.conn(source_id).ok()?;
+        conn.query_row(
+            "SELECT text FROM translations WHERE cache_key = ?1",
+            params![cache_key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
     }
 
-    pub fn translation_put(&self, cache_key: &str, text: &str, source_lang: Option<&str>) {
-        for conn in self.conns.values() {
-            let _ = conn.execute(
-                "INSERT INTO translations (cache_key, text, source_lang, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(cache_key) DO UPDATE SET
-                   text=excluded.text, source_lang=excluded.source_lang, fetched_at=excluded.fetched_at",
-                params![cache_key, text, source_lang, now_secs() as i64],
-            );
-        }
+    pub fn translation_put(
+        &self,
+        source_id: Uuid,
+        cache_key: &str,
+        text: &str,
+        source_lang: Option<&str>,
+    ) {
+        let Ok(conn) = self.conn(source_id) else {
+            return;
+        };
+        let _ = conn.execute(
+            "INSERT INTO translations (cache_key, text, source_lang, fetched_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(cache_key) DO UPDATE SET
+               text=excluded.text,
+               source_lang=excluded.source_lang,
+               fetched_at=excluded.fetched_at",
+            params![cache_key, text, source_lang, now_secs() as i64],
+        );
     }
 
-    pub fn meta_cache_get_imdb(&self, imdb_id: &str) -> Option<crate::metadata::MetaPatch> {
-        for conn in self.conns.values() {
-            let payload: Result<String, _> = conn.query_row(
-                "SELECT payload FROM meta_cache WHERE imdb_id = ?1 AND is_miss = 0 LIMIT 1",
-                params![imdb_id],
-                |r| r.get(0),
-            );
-            if let Ok(p) = payload {
-                if let Ok(patch) = serde_json::from_str(&p) {
-                    return Some(patch);
-                }
+    pub fn meta_cache_get_imdb(&self, source_id: Uuid, imdb_id: &str) -> Option<crate::metadata::MetaPatch> {
+        let Ok(conn) = self.conn(source_id) else {
+            return None;
+        };
+        let payload: Result<String, _> = conn.query_row(
+            "SELECT payload FROM meta_cache WHERE imdb_id = ?1 AND is_miss = 0 LIMIT 1",
+            params![imdb_id],
+            |r| r.get(0),
+        );
+        if let Ok(p) = payload {
+            if let Ok(patch) = serde_json::from_str(&p) {
+                return Some(patch);
             }
         }
         None

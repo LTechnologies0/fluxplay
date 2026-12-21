@@ -336,8 +336,8 @@ struct FluxPlay {
     /// Episode card under the pointer, so its poster can show a play mark.
     episode_hover: Option<String>,
     /// Lowercased credit name → headshot URL (IMDb suggestion).
-    cast_photos: std::collections::HashMap<String, String>,
-    cast_photo_asked: std::collections::HashSet<String>,
+    cast_photos: std::collections::HashMap<(Option<Uuid>, String), String>,
+    cast_photo_asked: std::collections::HashSet<(Option<Uuid>, String)>,
     /// Series ids already asked for an age this session, including misses.
     age_asked: std::collections::HashSet<String>,
     age_lookup_busy: bool,
@@ -388,6 +388,9 @@ struct FluxPlay {
     /// Bounded to ~2000 entries; cleared when the bundle is replaced
     /// (`apply_bundle_cache`) or when the cap is exceeded.
     poster_caption_cache: std::cell::RefCell<std::collections::HashMap<String, String>>,
+    /// Source of the currently open detail view, used to scope `cast_photos`
+    /// lookups so two panels sharing an actor name don't swap headshots.
+    current_source_id: Option<Uuid>,
     catalog_db: Option<crate::catalog_db::CatalogDb>,
     autoplay_done: bool,
     main_id: Option<window::Id>,
@@ -1303,6 +1306,7 @@ impl FluxPlay {
             list_limit: LIST_PAGE,
             images: crate::images::ImageCache::default(),
             poster_caption_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            current_source_id: None,
             catalog_db,
             autoplay_done: false,
             main_id,
@@ -3748,7 +3752,8 @@ impl FluxPlay {
             Message::CastPhoto { name, url } => {
                 let key = credit_key(&name);
                 if let Some(url) = url {
-                    self.cast_photos.insert(key, url.clone());
+                    self.cast_photos
+                        .insert((self.current_source_id, key), url.clone());
                     return self.prefetch_urls(std::iter::once(url));
                 }
             }
@@ -7234,6 +7239,7 @@ impl FluxPlay {
                 self.resume_season_pending = true;
                 self.cast_photos.clear();
                 self.cast_photo_asked.clear();
+                self.current_source_id = source_id;
                 if let Some(existing) = series_pos(&self.bundle.series, &id, source_id)
                     .and_then(|i| self.bundle.series.get(i))
                 {
@@ -7242,7 +7248,9 @@ impl FluxPlay {
                         if let Some(raw) = self
                             .catalog_db
                             .as_ref()
-                            .and_then(|db| db.payload_by_id("series", detail.source_id, &id))
+                            .and_then(|db| {
+                                detail.source_id.and_then(|sid| db.payload_by_id("series", sid, &id))
+                            })
                         {
                             if let Ok(full) = serde_json::from_str::<SeriesItem>(&raw) {
                                 detail.seasons = full.seasons;
@@ -7473,6 +7481,7 @@ impl FluxPlay {
                 self.season_menu_open = false;
                 self.cast_photos.clear();
                 self.cast_photo_asked.clear();
+                self.current_source_id = source_id;
                 self.browse_scroll_y = 0.0;
                 self.browse_view_h = 0.0;
                 let Some(mut item) = vod_pos(&self.bundle.vod, &id, source_id)
@@ -7902,11 +7911,11 @@ impl FluxPlay {
             return Task::none();
         }
         let mut texts = Vec::new();
-        if let Some(d) = &self.vod_detail {
+        let source_id = if let Some(d) = &self.vod_detail {
             texts.extend(crate::metadata::fmt_plot(d.plot.as_deref(), &d.name));
             texts.extend(crate::metadata::fmt_genre(d.genre.as_deref()));
-        }
-        if let Some(d) = &self.series_detail {
+            d.source_id
+        } else if let Some(d) = &self.series_detail {
             texts.extend(crate::metadata::fmt_plot(d.plot.as_deref(), &d.name));
             texts.extend(crate::metadata::fmt_genre(d.genre.as_deref()));
             texts.extend(
@@ -7916,11 +7925,18 @@ impl FluxPlay {
                     .filter_map(|e| crate::metadata::fmt_plot(e.plot.as_deref(), &e.title))
                     .take(120),
             );
-        }
-        self.request_translations(texts)
+            d.source_id
+        } else {
+            return Task::none();
+        };
+        self.request_translations(texts, source_id)
     }
 
-    fn request_translations(&mut self, texts: Vec<String>) -> Task<Message> {
+    fn request_translations(
+        &mut self,
+        texts: Vec<String>,
+        source_id: Option<Uuid>,
+    ) -> Task<Message> {
         if !self.translation_on() {
             return Task::none();
         }
@@ -7938,7 +7954,11 @@ impl FluxPlay {
             let cached = self
                 .catalog_db
                 .as_ref()
-                .and_then(|db| db.translation_get(&crate::translate::cache_key(&lang, &t)));
+                .and_then(|db| {
+                    source_id.and_then(|sid| {
+                        db.translation_get(sid, &crate::translate::cache_key(&lang, &t))
+                    })
+                });
             if let Some(hit) = cached {
                 self.translations.insert(t, hit);
                 continue;
@@ -7958,8 +7978,9 @@ impl FluxPlay {
                 let mut done: Vec<(String, String)> = Vec::new();
                 for t in long {
                     if let Some(tr) = crate::translate::translate(&t, &lang).await {
-                        if let Some(db) = &db {
+                        if let (Some(db), Some(sid)) = (&db, source_id) {
                             db.translation_put(
+                                sid,
                                 &crate::translate::cache_key(&lang, &t),
                                 &tr.text,
                                 tr.source_lang.as_deref(),
@@ -7969,8 +7990,8 @@ impl FluxPlay {
                     }
                 }
                 for (src, dst) in crate::translate::translate_many(&short, &lang).await {
-                    if let Some(db) = &db {
-                        db.translation_put(&crate::translate::cache_key(&lang, &src), &dst, None);
+                    if let (Some(db), Some(sid)) = (&db, source_id) {
+                        db.translation_put(sid, &crate::translate::cache_key(&lang, &src), &dst, None);
                     }
                     done.push((src, dst));
                 }
@@ -11691,10 +11712,12 @@ impl FluxPlay {
                 return Some(found);
             }
         }
-        let raw = self
-            .catalog_db
-            .as_ref()?
-            .payload_by_id("series", source_id, series_id)?;
+        let raw = source_id
+            .and_then(|sid| {
+                self.catalog_db
+                    .as_ref()
+                    .and_then(|db| db.payload_by_id("series", sid, series_id))
+            })?;
         code(&serde_json::from_str::<SeriesItem>(&raw).ok()?)
     }
 
@@ -11957,7 +11980,9 @@ impl FluxPlay {
             let Some(raw) = self
                 .catalog_db
                 .as_ref()
-                .and_then(|db| db.payload_by_id("series", series.source_id, &series.id))
+                .and_then(|db| {
+                    series.source_id.and_then(|sid| db.payload_by_id("series", sid, &series.id))
+                })
             else {
                 continue;
             };
@@ -13685,7 +13710,10 @@ impl FluxPlay {
         let mut tasks = Vec::new();
         for name in names.into_iter().take(10) {
             let key = credit_key(&name);
-            if !self.cast_photo_asked.insert(key) {
+            if !self
+                .cast_photo_asked
+                .insert((self.current_source_id, key))
+            {
                 continue;
             }
             tasks.push(Task::perform(
@@ -13733,7 +13761,7 @@ impl FluxPlay {
             .map(|name| {
                 let photo = self
                     .cast_photos
-                    .get(&credit_key(&name))
+                    .get(&(self.current_source_id, credit_key(&name)))
                     .and_then(|url| self.images.get(url));
                 (name, photo)
             })
