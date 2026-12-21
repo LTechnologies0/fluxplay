@@ -3274,10 +3274,10 @@ impl FluxPlay {
                 }
                 let mut tasks = vec![self.snap_browse_scroll_task(), self.snap_cat_scroll_task()];
                 let parts = self.parts_for_tab();
-                // Reload from SQLite only if needed data is missing from RAM.
-                // catalog_parts is now only a hint for settings/cinema tabs;
-                // data is never cleared between tabs, so no redundant reloads.
-                if self.slice_missing(parts) {
+                // Reload from SQLite if the part set changed (tab switch) OR needed
+                // data is missing from RAM. Rebuild browse index from RAM bundle
+                // otherwise — avoids redundant SQLite reads when staying on the same tab.
+                if self.catalog_parts != parts || self.slice_missing(parts) {
                     tasks.push(self.load_catalog_task(parts));
                 } else {
                     tasks.push(self.rebuild_browse_index());
